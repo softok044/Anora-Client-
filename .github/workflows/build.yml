@@ -1,4 +1,4 @@
-name: Anora Client 0.2
+name: Anora Client 0.3 Development
 
 on:
   push:
@@ -11,8 +11,13 @@ permissions:
 
 jobs:
   build:
-    name: Anora 0.2 - Minecraft 26.3
+    name: Anora Client - Minecraft 26.3
     runs-on: ubuntu-latest
+
+    env:
+      MC_VERSION: "26.3"
+      LOADER_VERSION: "0.20.1"
+      API_VERSION: "0.166.2+26.3"
 
     steps:
       - name: Install Java 25
@@ -27,17 +32,24 @@ jobs:
           mkdir -p build/classes
           mkdir -p build/libs
           mkdir -p build/deps
+          mkdir -p graphics
 
       - name: Download Fabric Loader
         run: |
+          BASE="https://maven.fabricmc.net/net/fabricmc"
+
           curl -fL --retry 3 \
-            https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.20.1/fabric-loader-0.20.1.jar \
+            "$BASE/fabric-loader/$LOADER_VERSION/fabric-loader-$LOADER_VERSION.jar" \
             -o build/deps/fabric-loader.jar
 
-      - name: Check Fabric API
+          unzip -tq build/deps/fabric-loader.jar
+
+      - name: Download Fabric API
         run: |
+          BASE="https://maven.fabricmc.net/net/fabricmc/fabric-api"
+
           curl -fL --retry 3 \
-            "https://maven.fabricmc.net/net/fabricmc/fabric-api/fabric-api/0.166.2+26.3/fabric-api-0.166.2+26.3.jar" \
+            "$BASE/fabric-api/$API_VERSION/fabric-api-$API_VERSION.jar" \
             -o build/deps/fabric-api.jar
 
           unzip -tq build/deps/fabric-api.jar
@@ -178,7 +190,7 @@ jobs:
             --file build/libs/AnoraClient-0.2-Beta-26.3.jar \
             -C build/classes .
 
-      - name: Verify JAR
+      - name: Verify Anora Client
         run: |
           unzip -t build/libs/AnoraClient-0.2-Beta-26.3.jar
           jar tf build/libs/AnoraClient-0.2-Beta-26.3.jar
@@ -190,3 +202,290 @@ jobs:
           path: build/libs/AnoraClient-0.2-Beta-26.3.jar
           if-no-files-found: error
           retention-days: 30
+
+      - name: Prepare Anora 0.3 graphics
+        run: |
+          python3 <<'PY'
+          import json
+          import os
+          import urllib.request
+          import hashlib
+          import zipfile
+
+          mc_version = os.environ["MC_VERSION"]
+
+          url = (
+              "https://piston-meta.mojang.com/"
+              "mc/game/version_manifest_v2.json"
+          )
+
+          with urllib.request.urlopen(
+              url, timeout=60
+          ) as response:
+              manifest = json.load(response)
+
+          version = next(
+              (
+                  v for v in manifest["versions"]
+                  if v["id"] == mc_version
+              ),
+              None
+          )
+
+          if version is None:
+              raise RuntimeError(
+                  f"Minecraft {mc_version} not found "
+                  "in official manifest"
+              )
+
+          with urllib.request.urlopen(
+              version["url"], timeout=60
+          ) as response:
+              metadata = json.load(response)
+
+          client = metadata["downloads"]["client"]
+
+          print("Minecraft:", metadata["id"])
+          print("Java:", metadata.get("javaVersion"))
+          print("Downloading Minecraft client...")
+
+          urllib.request.urlretrieve(
+              client["url"],
+              "graphics/minecraft.jar"
+          )
+
+          with open("graphics/minecraft.jar", "rb") as file:
+              digest = hashlib.file_digest(
+                  file, "sha1"
+              ).hexdigest()
+
+          if digest != client["sha1"]:
+              raise RuntimeError(
+                  "Minecraft download verification failed"
+              )
+
+          print("Minecraft download verified")
+
+          keywords = (
+              "GuiGraphics",
+              "GuiRenderer",
+              "GuiExtractor",
+              "PauseScreen",
+              "KeyMapping",
+              "MouseButtonEvent",
+              "MouseButtonInfo",
+              "KeyEvent",
+              "CharacterEvent",
+              "Minecraft.class",
+              "/Screen.class",
+              "/Button.class",
+              "/Gui.class",
+              "/Font.class",
+              "/Window.class",
+              "/Component.class",
+              "/AbstractWidget.class",
+              "/MouseHandler.class",
+              "/KeyboardHandler.class",
+              "/TitleScreen.class",
+              "/RenderPipelines.class",
+              "/DeltaTracker.class"
+          )
+
+          with zipfile.ZipFile(
+              "graphics/minecraft.jar"
+          ) as jar:
+              classes = sorted(
+                  name[:-6].replace("/", ".")
+                  for name in jar.namelist()
+                  if name.endswith(".class")
+                  and "$" not in name
+                  and name.startswith((
+                      "net/minecraft/",
+                      "com/mojang/blaze3d/"
+                  ))
+                  and any(
+                      key in name
+                      for key in keywords
+                  )
+              )
+
+          with open(
+              "graphics/classes.txt",
+              "w",
+              encoding="utf-8"
+          ) as report:
+              report.write(
+                  f"Minecraft: {mc_version}\n"
+              )
+              report.write(
+                  "Java: "
+                  + str(metadata.get("javaVersion"))
+                  + "\n"
+              )
+              report.write(
+                  f"Classes found: {len(classes)}\n\n"
+              )
+              report.write(
+                  "\n".join(classes) + "\n"
+              )
+
+          print("Graphics inspection complete")
+          print("Classes found:", len(classes))
+
+          if not classes:
+              print(
+                  "::warning::No matching named GUI classes found"
+              )
+          PY
+
+      - name: Inspect Minecraft GUI
+        run: |
+          cat graphics/classes.txt
+
+          touch graphics/methods.txt
+          touch graphics/screen.txt
+          touch graphics/rendering.txt
+          touch graphics/input.txt
+
+          while IFS= read -r cls; do
+
+            if [[ "$cls" == net.minecraft.* ||
+                  "$cls" == com.mojang.blaze3d.* ]]; then
+
+              echo "Inspecting: $cls"
+
+              if javap -protected \
+                -classpath graphics/minecraft.jar \
+                "$cls" > graphics/current.tmp; then
+
+                cat graphics/current.tmp \
+                  >> graphics/methods.txt
+
+                echo "" >> graphics/methods.txt
+
+                case "$cls" in
+
+                  *.Screen|*.PauseScreen|*.Button|*.AbstractWidget)
+                    cat graphics/current.tmp \
+                      >> graphics/screen.txt
+                    ;;
+
+                  *GuiGraphics*|*GuiExtractor*|*.Font|*.Gui)
+                    cat graphics/current.tmp \
+                      >> graphics/rendering.txt
+                    ;;
+
+                  *KeyEvent*|*MouseButton*|*.KeyMapping|*.MouseHandler)
+                    cat graphics/current.tmp \
+                      >> graphics/input.txt
+                    ;;
+
+                esac
+
+              else
+                echo "::warning::Could not inspect $cls"
+              fi
+
+            fi
+
+          done < graphics/classes.txt
+
+      - name: Inspect Fabric GUI libraries
+        run: |
+          python3 <<'PY'
+          import zipfile
+          import io
+
+          result = set()
+
+          keywords = (
+              "HudElement",
+              "HudRender",
+              "ScreenEvents",
+              "ScreenMouseEvents",
+              "ScreenKeyboardEvents",
+              "KeyBindingHelper",
+              "KeyMappingHelper",
+              "ClientTickEvents",
+              "VanillaHudElements",
+              "HudLayer"
+          )
+
+          def inspect_jar(jar):
+              for name in jar.namelist():
+                  if (
+                      name.endswith(".class")
+                      and any(
+                          key in name
+                          for key in keywords
+                      )
+                  ):
+                      result.add(
+                          name[:-6].replace("/", ".")
+                      )
+
+          with zipfile.ZipFile(
+              "build/deps/fabric-api.jar"
+          ) as api:
+              inspect_jar(api)
+
+              for name in api.namelist():
+                  if (
+                      name.startswith("META-INF/jars/")
+                      and name.endswith(".jar")
+                  ):
+                      data = io.BytesIO(api.read(name))
+
+                      with zipfile.ZipFile(data) as nested:
+                          inspect_jar(nested)
+
+          with open(
+              "graphics/fabric-api.txt",
+              "w",
+              encoding="utf-8"
+          ) as report:
+              report.write(
+                  "\n".join(sorted(result)) + "\n"
+              )
+
+          print("Fabric GUI classes:", len(result))
+          PY
+
+      - name: Generate graphics report
+        run: |
+          {
+            echo "## Anora Client 0.3 - Graphics"
+            echo ""
+            echo "### Minecraft libraries"
+            echo ""
+            sed 's/^/    /' graphics/classes.txt
+            echo ""
+            echo "### Fabric API libraries"
+            echo ""
+            sed 's/^/    /' graphics/fabric-api.txt
+            echo ""
+            echo "### Screen methods"
+            echo ""
+            grep -E 'render|extract|init\(|mouseClicked|mouseReleased|keyPressed|onClose|addRenderable' \
+              graphics/screen.txt | head -60 | sed 's/^/    /' || true
+            echo ""
+            echo "### Drawing methods"
+            echo ""
+            grep -E 'fill\(|drawString|drawCenteredString|text\(|fillGradient' \
+              graphics/rendering.txt | head -40 | sed 's/^/    /' || true
+            echo ""
+            echo "### Input methods"
+            echo ""
+            grep -E 'button\(|key\(|x\(|y\(|mouseClicked' \
+              graphics/input.txt | head -30 | sed 's/^/    /' || true
+            echo ""
+            echo "Graphics inspection completed."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload graphics report
+        uses: actions/upload-artifact@v4
+        with:
+          name: Anora-Graphics-Report
+          path: graphics/*.txt
+          if-no-files-found: error
+          retention-days: 14
