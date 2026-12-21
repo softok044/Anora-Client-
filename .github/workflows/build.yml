@@ -1,4 +1,6 @@
-name: Anora Client 0.3 Development
+name: Anora Client
+
+run-name: "Anora 0.3 - Aurora Update #${{ github.run_number }}"
 
 on:
   push:
@@ -11,8 +13,9 @@ permissions:
 
 jobs:
   build:
-    name: Anora Client - Minecraft 26.3
+    name: Anora 0.3 - Minecraft 26.3
     runs-on: ubuntu-latest
+    timeout-minutes: 20
 
     env:
       MC_VERSION: "26.3"
@@ -26,466 +29,627 @@ jobs:
           distribution: temurin
           java-version: '25'
 
-      - name: Prepare project
+      - name: Prepare Anora project
         run: |
-          mkdir -p build/src/dev/anora
-          mkdir -p build/classes
-          mkdir -p build/libs
-          mkdir -p build/deps
-          mkdir -p graphics
+          mkdir -p src/dev/anora
+          mkdir -p classes/assets/anora/lang
+          mkdir -p deps
+          mkdir -p output
+          mkdir -p reports
 
-      - name: Download Fabric Loader
+      - name: Download Minecraft 26.3
         run: |
-          BASE="https://maven.fabricmc.net/net/fabricmc"
+          python3 <<'PY'
+          import os
+          import json
+          import time
+          import hashlib
+          import urllib.request
+          from concurrent.futures import ThreadPoolExecutor
+
+          version = os.environ["MC_VERSION"]
+
+          def download(url):
+              for attempt in range(3):
+                  try:
+                      request = urllib.request.Request(
+                          url,
+                          headers={"User-Agent": "AnoraClient-Build/0.3"}
+                      )
+                      with urllib.request.urlopen(
+                          request, timeout=90
+                      ) as response:
+                          return response.read()
+                  except Exception:
+                      if attempt == 2:
+                          raise
+                      time.sleep(3)
+
+          def read_json(url):
+              return json.loads(download(url))
+
+          manifest = read_json(
+              "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
+          )
+
+          entry = next(
+              item for item in manifest["versions"]
+              if item["id"] == version
+          )
+
+          metadata = read_json(entry["url"])
+
+          print("Minecraft:", metadata["id"])
+          print("Java:", metadata.get("javaVersion"))
+
+          def save_artifact(artifact, destination):
+              data = download(artifact["url"])
+
+              expected = artifact.get("sha1")
+
+              if expected:
+                  actual = hashlib.sha1(data).hexdigest()
+
+                  if actual != expected:
+                      raise RuntimeError(
+                          "Checksum mismatch: " + destination
+                      )
+
+              with open(destination, "wb") as file:
+                  file.write(data)
+
+          save_artifact(
+              metadata["downloads"]["client"],
+              "deps/minecraft.jar"
+          )
+
+          artifacts = []
+
+          for index, library in enumerate(metadata["libraries"]):
+              artifact = library.get(
+                  "downloads", {}
+              ).get("artifact")
+
+              if not artifact:
+                  continue
+
+              path = artifact.get("path", "")
+
+              if not path.endswith(".jar"):
+                  continue
+
+              if "natives-" in path:
+                  continue
+
+              artifacts.append((
+                  artifact,
+                  "deps/lib-" + str(index) + ".jar"
+              ))
+
+          def worker(item):
+              artifact, destination = item
+              save_artifact(artifact, destination)
+
+          with ThreadPoolExecutor(max_workers=6) as executor:
+              list(executor.map(worker, artifacts))
+
+          print("Minecraft libraries:", len(artifacts))
+          print("Minecraft download completed")
+          PY
+
+      - name: Download Fabric Loader and Fabric API
+        run: |
+          curl -fL --retry 3 \
+            "https://maven.fabricmc.net/net/fabricmc/fabric-loader/${LOADER_VERSION}/fabric-loader-${LOADER_VERSION}.jar" \
+            -o deps/fabric-loader.jar
 
           curl -fL --retry 3 \
-            "$BASE/fabric-loader/$LOADER_VERSION/fabric-loader-$LOADER_VERSION.jar" \
-            -o build/deps/fabric-loader.jar
+            "https://maven.fabricmc.net/net/fabricmc/fabric-api/fabric-api/${API_VERSION}/fabric-api-${API_VERSION}.jar" \
+            -o deps/fabric-api.jar
 
-          unzip -tq build/deps/fabric-loader.jar
+          python3 <<'PY'
+          import zipfile
 
-      - name: Download Fabric API
+          count = 0
+
+          with zipfile.ZipFile("deps/fabric-api.jar") as archive:
+              for entry in archive.namelist():
+                  if entry.startswith("META-INF/jars/") and entry.endswith(".jar"):
+                      destination = "deps/fabric-module-" + str(count) + ".jar"
+
+                      with open(destination, "wb") as file:
+                          file.write(archive.read(entry))
+
+                      count += 1
+
+          print("Fabric modules:", count)
+
+          if count == 0:
+              raise RuntimeError("Fabric API modules not found")
+          PY
+
+      - name: Create Anora configuration
         run: |
-          BASE="https://maven.fabricmc.net/net/fabricmc/fabric-api"
-
-          curl -fL --retry 3 \
-            "$BASE/fabric-api/$API_VERSION/fabric-api-$API_VERSION.jar" \
-            -o build/deps/fabric-api.jar
-
-          unzip -tq build/deps/fabric-api.jar
-
-      - name: Generate Anora Client
-        run: |
-          cat > build/src/dev/anora/AnoraClient.java <<'EOF'
+          cat > src/dev/anora/AnoraConfig.java <<'JAVA'
           package dev.anora;
 
-          import net.fabricmc.api.ClientModInitializer;
-          import net.fabricmc.loader.api.FabricLoader;
           import java.nio.file.Files;
           import java.nio.file.Path;
-          import java.nio.file.StandardOpenOption;
-          import java.io.IOException;
-          import java.time.Instant;
+          import java.io.InputStream;
+          import java.io.OutputStream;
+          import java.util.Properties;
 
-          public final class AnoraClient
-                  implements ClientModInitializer {
+          import net.fabricmc.loader.api.FabricLoader;
 
-              public static final String NAME = "Anora Client";
-              public static final String VERSION = "0.2.0-beta";
+          public final class AnoraConfig {
 
-              @Override
-              public void onInitializeClient() {
-                  var loader = FabricLoader.getInstance();
+              public static boolean watermark = true;
+              public static boolean fps = true;
+              public static boolean coordinates = false;
+              public static boolean clock = false;
 
-                  System.out.println("[Anora] Client initialized");
-                  System.out.println("[Anora] Version: " + VERSION);
-                  System.out.println("[Anora] Beyond the ordinary.");
+              public static int theme = 0;
 
-                  Path directory = loader.getConfigDir()
-                          .resolve("anora");
+              public static final String[] THEMES = {
+                  "Aurora",
+                  "Sakura",
+                  "Glacier",
+                  "Emerald",
+                  "Sunset",
+                  "Monochrome"
+              };
 
+              private static final int[] PRIMARY = {
+                  0xFF9985FF,
+                  0xFFFF91BF,
+                  0xFF68CFFF,
+                  0xFF54E8AD,
+                  0xFFFF9860,
+                  0xFFE4E4E4
+              };
+
+              private static final int[] SECONDARY = {
+                  0xFF54E8D0,
+                  0xFFFFCEDF,
+                  0xFFA3F4FF,
+                  0xFF99FFD2,
+                  0xFFFFD269,
+                  0xFFA3A3A3
+              };
+
+              private static final Path FILE =
+                  FabricLoader.getInstance()
+                      .getConfigDir()
+                      .resolve("anora")
+                      .resolve("aurora.properties");
+
+              public static int accent() {
+                  return PRIMARY[theme];
+              }
+
+              public static int secondary() {
+                  return SECONDARY[theme];
+              }
+
+              public static String themeName() {
+                  return THEMES[theme];
+              }
+
+              public static void nextTheme() {
+                  theme = (theme + 1) % THEMES.length;
+              }
+
+              public static void load() {
+                  if (!Files.exists(FILE)) {
+                      save();
+                      return;
+                  }
+
+                  Properties properties = new Properties();
+
+                  try (InputStream input = Files.newInputStream(FILE)) {
+                      properties.load(input);
+
+                      watermark = Boolean.parseBoolean(
+                          properties.getProperty("watermark", "true")
+                      );
+
+                      fps = Boolean.parseBoolean(
+                          properties.getProperty("fps", "true")
+                      );
+
+                      coordinates = Boolean.parseBoolean(
+                          properties.getProperty("coordinates", "false")
+                      );
+
+                      clock = Boolean.parseBoolean(
+                          properties.getProperty("clock", "false")
+                      );
+
+                      int selected = Integer.parseInt(
+                          properties.getProperty("theme", "0")
+                      );
+
+                      theme = Math.floorMod(selected, THEMES.length);
+
+                  } catch (Exception exception) {
+                      theme = 0;
+                      System.err.println(
+                          "[Anora] Configuration error: " + exception
+                      );
+                  }
+              }
+
+              public static void save() {
                   try {
-                      Files.createDirectories(directory);
+                      Files.createDirectories(FILE.getParent());
 
-                      Path config = directory.resolve("settings.json");
+                      Properties properties = new Properties();
 
-                      if (Files.notExists(config)) {
-                          Files.writeString(config, """
-                              {
-                                "version": "0.2.0-beta",
-                                "theme": "Aurora Glass",
-                                "language": "en",
-                                "tooltipLanguage": "ru",
-                                "tooltipDelay": 500,
-                                "primaryColor": "#8B7CFF",
-                                "secondaryColor": "#54E8D0",
-                                "backgroundColor": "#0B0D14",
-                                "touchscreen": true,
-                                "performanceProfile": "Balanced"
-                              }
-                              """, StandardOpenOption.CREATE_NEW);
+                      properties.setProperty(
+                          "watermark", Boolean.toString(watermark)
+                      );
+
+                      properties.setProperty(
+                          "fps", Boolean.toString(fps)
+                      );
+
+                      properties.setProperty(
+                          "coordinates", Boolean.toString(coordinates)
+                      );
+
+                      properties.setProperty(
+                          "clock", Boolean.toString(clock)
+                      );
+
+                      properties.setProperty(
+                          "theme", Integer.toString(theme)
+                      );
+
+                      try (OutputStream output =
+                              Files.newOutputStream(FILE)) {
+
+                          properties.store(
+                              output,
+                              "Anora Client 0.3 - Aurora Update"
+                          );
                       }
 
-                      StringBuilder report = new StringBuilder();
-
-                      report.append("ANORA CLIENT 0.2 BETA\n");
-                      report.append("Loaded successfully\n");
-                      report.append("Time: ")
-                            .append(Instant.now())
-                            .append("\n");
-
-                      report.append("Java: ")
-                            .append(Runtime.version())
-                            .append("\n");
-
-                      report.append("Loaded mods: ")
-                            .append(loader.getAllMods().size())
-                            .append("\n\n");
-
-                      loader.getAllMods().stream()
-                          .map(mod -> mod.getMetadata().getId()
-                              + " : "
-                              + mod.getMetadata()
-                                  .getVersion()
-                                  .getFriendlyString())
-                          .sorted()
-                          .forEach(line ->
-                              report.append(line).append("\n"));
-
-                      Files.writeString(
-                          directory.resolve("startup.txt"),
-                          report.toString()
-                      );
-
-                      System.out.println(
-                          "[Anora] Configuration initialized"
-                      );
-
-                  } catch (IOException error) {
+                  } catch (Exception exception) {
                       System.err.println(
-                          "[Anora] Error: " + error.getMessage()
+                          "[Anora] Save error: " + exception
                       );
                   }
               }
           }
-          EOF
+          JAVA
 
-      - name: Generate Fabric metadata
+      - name: Create Aurora graphics engine
         run: |
-          cat > build/classes/fabric.mod.json <<'EOF'
-          {
-            "schemaVersion": 1,
-            "id": "anora",
-            "version": "0.2.0-beta",
-            "name": "Anora Client",
-            "description": "Aurora Glass visual client for MojoLauncher",
-            "authors": ["softok044"],
-            "environment": "client",
-            "entrypoints": {
-              "client": [
-                "dev.anora.AnoraClient"
-              ]
-            },
-            "depends": {
-              "fabricloader": ">=0.20.1",
-              "minecraft": "26.3",
-              "java": ">=25",
-              "fabric-api": ">=0.166.2"
-            }
+          cat > src/dev/anora/Aurora.java <<'JAVA'
+          package dev.anora;
+
+          import net.minecraft.client.gui.GuiGraphicsExtractor;
+
+          public final class Aurora {
+
+              public static final int BACKGROUND = 0xF20C0E18;
+              public static final int SURFACE = 0xED171A28;
+              public static final int HOVER = 0xF024293D;
+              public static final int TEXT = 0xFFF2F3FF;
+              public static final int MUTED = 0xFFA2A8C4;
+
+              public static void panel(
+                  GuiGraphicsExtractor graphics,
+                  int x,
+                  int y,
+                  int width,
+                  int height,
+                  int color
+              ) {
+                  if (width <= 0 || height <= 0) {
+                      return;
+                  }
+
+                  if (width < 8 || height < 8) {
+                      graphics.fill(
+                          x, y,
+                          x + width, y + height,
+                          color
+                      );
+                      return;
+                  }
+
+                  graphics.fill(
+                      x + 3, y,
+                      x + width - 3, y + 1,
+                      color
+                  );
+
+                  graphics.fill(
+                      x + 1, y + 1,
+                      x + width - 1, y + 3,
+                      color
+                  );
+
+                  graphics.fill(
+                      x, y + 3,
+                      x + width, y + height - 3,
+                      color
+                  );
+
+                  graphics.fill(
+                      x + 1, y + height - 3,
+                      x + width - 1, y + height - 1,
+                      color
+                  );
+
+                  graphics.fill(
+                      x + 3, y + height - 1,
+                      x + width - 3, y + height,
+                      color
+                  );
+              }
+
+              public static int mix(int first, int second, float amount) {
+                  amount = Math.max(0.0f, Math.min(1.0f, amount));
+
+                  int red = (int)(
+                      ((first >> 16) & 255) * (1.0f - amount)
+                      + ((second >> 16) & 255) * amount
+                  );
+
+                  int green = (int)(
+                      ((first >> 8) & 255) * (1.0f - amount)
+                      + ((second >> 8) & 255) * amount
+                  );
+
+                  int blue = (int)(
+                      (first & 255) * (1.0f - amount)
+                      + (second & 255) * amount
+                  );
+
+                  return 0xFF000000
+                      | (red << 16)
+                      | (green << 8)
+                      | blue;
+              }
+
+              public static void gradient(
+                  GuiGraphicsExtractor graphics,
+                  int x,
+                  int y,
+                  int width,
+                  int height
+              ) {
+                  if (width <= 0) {
+                      return;
+                  }
+
+                  int steps = Math.min(48, width);
+
+                  for (int i = 0; i < steps; i++) {
+                      int start = x + width * i / steps;
+                      int end = x + width * (i + 1) / steps;
+
+                      float progress = i / (float)Math.max(1, steps - 1);
+
+                      graphics.fill(
+                          start,
+                          y,
+                          end,
+                          y + height,
+                          mix(
+                              AnoraConfig.accent(),
+                              AnoraConfig.secondary(),
+                              progress
+                          )
+                      );
+                  }
+              }
           }
-          EOF
+          JAVA
 
-      - name: Compile Anora Client
+      - name: Create Anora HUD
         run: |
-          javac --release 25 \
-            -encoding UTF-8 \
-            -proc:none \
-            -cp build/deps/fabric-loader.jar \
-            -d build/classes \
-            build/src/dev/anora/AnoraClient.java
+          cat > src/dev/anora/AnoraHud.java <<'JAVA'
+          package dev.anora;
 
-      - name: Package Anora Client
+          import java.time.LocalTime;
+          import java.time.format.DateTimeFormatter;
+
+          import net.minecraft.client.Minecraft;
+          import net.minecraft.client.gui.GuiGraphicsExtractor;
+
+          public final class AnoraHud {
+
+              private static final DateTimeFormatter TIME =
+                  DateTimeFormatter.ofPattern("HH:mm");
+
+              private static long lastSecond = -1;
+              private static String cachedTime = "";
+
+              private static String currentTime() {
+                  long second = System.currentTimeMillis() / 1000L;
+
+                  if (second != lastSecond) {
+                      cachedTime = LocalTime.now().format(TIME);
+                      lastSecond = second;
+                  }
+
+                  return cachedTime;
+              }
+
+              private static void append(
+                  StringBuilder builder,
+                  String value
+              ) {
+                  if (builder.length() > 0) {
+                      builder.append("  |  ");
+                  }
+
+                  builder.append(value);
+              }
+
+              public static void draw(GuiGraphicsExtractor graphics) {
+                  Minecraft client = Minecraft.getInstance();
+
+                  if (client.player == null || client.level == null) {
+                      return;
+                  }
+
+                  int x = 7;
+                  int y = 7;
+
+                  StringBuilder line = new StringBuilder();
+
+                  if (AnoraConfig.watermark) {
+                      append(line, "ANORA");
+                  }
+
+                  if (AnoraConfig.fps) {
+                      append(line, client.getFps() + " FPS");
+                  }
+
+                  if (AnoraConfig.clock) {
+                      append(line, currentTime());
+                  }
+
+                  if (line.length() > 0) {
+                      String value = line.toString();
+
+                      int width = client.font.width(value) + 16;
+
+                      Aurora.panel(
+                          graphics,
+                          x + 1, y + 2,
+                          width, 21,
+                          0x55000000
+                      );
+
+                      Aurora.panel(
+                          graphics,
+                          x, y,
+                          width, 21,
+                          0xDC101320
+                      );
+
+                      Aurora.gradient(
+                          graphics,
+                          x + 4, y,
+                          width - 8, 2
+                      );
+
+                      graphics.text(
+                          client.font,
+                          value,
+                          x + 8, y + 7,
+                          Aurora.TEXT
+                      );
+
+                      if (AnoraConfig.watermark) {
+                          graphics.text(
+                              client.font,
+                              "ANORA",
+                              x + 8, y + 7,
+                              AnoraConfig.accent()
+                          );
+                      }
+
+                      y += 25;
+                  }
+
+                  if (AnoraConfig.coordinates) {
+                      int px = (int)Math.floor(client.player.getX());
+                      int py = (int)Math.floor(client.player.getY());
+                      int pz = (int)Math.floor(client.player.getZ());
+
+                      String coordinates =
+                          "XYZ  " + px + "  " + py + "  " + pz;
+
+                      int width = client.font.width(coordinates) + 16;
+
+                      Aurora.panel(
+                          graphics,
+                          x, y,
+                          width, 20,
+                          0xDC101320
+                      );
+
+                      graphics.fill(
+                          x + 2, y + 4,
+                          x + 4, y + 16,
+                          AnoraConfig.secondary()
+                      );
+
+                      graphics.text(
+                          client.font,
+                          coordinates,
+                          x + 8, y + 6,
+                          Aurora.TEXT
+                      );
+                  }
+              }
+          }
+          JAVA
+
+      - name: Create Aurora ClickGUI
         run: |
-          jar --create \
-            --file build/libs/AnoraClient-0.2-Beta-26.3.jar \
-            -C build/classes .
+          cat > src/dev/anora/AnoraScreen.java <<'JAVA'
+          package dev.anora;
 
-      - name: Verify Anora Client
-        run: |
-          unzip -t build/libs/AnoraClient-0.2-Beta-26.3.jar
-          jar tf build/libs/AnoraClient-0.2-Beta-26.3.jar
+          import net.minecraft.client.gui.screens.Screen;
+          import net.minecraft.client.gui.GuiGraphicsExtractor;
+          import net.minecraft.client.input.MouseButtonEvent;
+          import net.minecraft.network.chat.Component;
 
-      - name: Upload Anora Client
-        uses: actions/upload-artifact@v4
-        with:
-          name: AnoraClient-0.2-Beta-26.3
-          path: build/libs/AnoraClient-0.2-Beta-26.3.jar
-          if-no-files-found: error
-          retention-days: 30
+          public final class AnoraScreen extends Screen {
 
-      - name: Prepare Anora 0.3 graphics
-        run: |
-          python3 <<'PY'
-          import json
-          import os
-          import urllib.request
-          import hashlib
-          import zipfile
+              private static final String[] NAMES = {
+                  "Watermark",
+                  "FPS Counter",
+                  "Coordinates",
+                  "Clock",
+                  "Theme"
+              };
 
-          mc_version = os.environ["MC_VERSION"]
+              private static final String[] TRANSLATIONS = {
+                  "Водяной знак",
+                  "Счётчик FPS",
+                  "Координаты",
+                  "Часы",
+                  "Цветовая тема"
+              };
 
-          url = (
-              "https://piston-meta.mojang.com/"
-              "mc/game/version_manifest_v2.json"
-          )
+              private static final String[] DESCRIPTIONS = {
+                  "Показывает название Anora на экране.",
+                  "Показывает количество кадров в секунду.",
+                  "Показывает положение игрока: X, Y, Z.",
+                  "Показывает текущее время устройства.",
+                  "Нажмите для смены оформления клиента."
+              };
 
-          with urllib.request.urlopen(
-              url, timeout=60
-          ) as response:
-              manifest = json.load(response)
+              private long openedAt;
 
-          version = next(
-              (
-                  v for v in manifest["versions"]
-                  if v["id"] == mc_version
-              ),
-              None
-          )
+              private int hovered = -1;
+              private long hoverStarted;
 
-          if version is None:
-              raise RuntimeError(
-                  f"Minecraft {mc_version} not found "
-                  "in official manifest"
-              )
+              private int pressed = -1;
+              private long pressStarted;
 
-          with urllib.request.urlopen(
-              version["url"], timeout=60
-          ) as response:
-              metadata = json.load(response)
+              private static final long HOLD_DELAY = 500L;
 
-          client = metadata["downloads"]["client"]
+              public AnoraScreen() {
+                  super(Component.literal("Anora Client"));
+              }
 
-          print("Minecraft:", metadata["id"])
-          print("Java:", metadata.get("javaVersion"))
-          print("Downloading Minecraft client...")
+              @Override
+              protected void init() {
+                  openedAt = System.currentTimeMillis();
+                  hovered = -1;
+                  pressed = -1;
+              }
 
-          urllib.request.urlretrieve(
-              client["url"],
-              "graphics/minecraft.jar"
-          )
-
-          with open("graphics/minecraft.jar", "rb") as file:
-              digest = hashlib.file_digest(
-                  file, "sha1"
-              ).hexdigest()
-
-          if digest != client["sha1"]:
-              raise RuntimeError(
-                  "Minecraft download verification failed"
-              )
-
-          print("Minecraft download verified")
-
-          keywords = (
-              "GuiGraphics",
-              "GuiRenderer",
-              "GuiExtractor",
-              "PauseScreen",
-              "KeyMapping",
-              "MouseButtonEvent",
-              "MouseButtonInfo",
-              "KeyEvent",
-              "CharacterEvent",
-              "Minecraft.class",
-              "/Screen.class",
-              "/Button.class",
-              "/Gui.class",
-              "/Font.class",
-              "/Window.class",
-              "/Component.class",
-              "/AbstractWidget.class",
-              "/MouseHandler.class",
-              "/KeyboardHandler.class",
-              "/TitleScreen.class",
-              "/RenderPipelines.class",
-              "/DeltaTracker.class"
-          )
-
-          with zipfile.ZipFile(
-              "graphics/minecraft.jar"
-          ) as jar:
-              classes = sorted(
-                  name[:-6].replace("/", ".")
-                  for name in jar.namelist()
-                  if name.endswith(".class")
-                  and "$" not in name
-                  and name.startswith((
-                      "net/minecraft/",
-                      "com/mojang/blaze3d/"
-                  ))
-                  and any(
-                      key in name
-                      for key in keywords
-                  )
-              )
-
-          with open(
-              "graphics/classes.txt",
-              "w",
-              encoding="utf-8"
-          ) as report:
-              report.write(
-                  f"Minecraft: {mc_version}\n"
-              )
-              report.write(
-                  "Java: "
-                  + str(metadata.get("javaVersion"))
-                  + "\n"
-              )
-              report.write(
-                  f"Classes found: {len(classes)}\n\n"
-              )
-              report.write(
-                  "\n".join(classes) + "\n"
-              )
-
-          print("Graphics inspection complete")
-          print("Classes found:", len(classes))
-
-          if not classes:
-              print(
-                  "::warning::No matching named GUI classes found"
-              )
-          PY
-
-      - name: Inspect Minecraft GUI
-        run: |
-          cat graphics/classes.txt
-
-          touch graphics/methods.txt
-          touch graphics/screen.txt
-          touch graphics/rendering.txt
-          touch graphics/input.txt
-
-          while IFS= read -r cls; do
-
-            if [[ "$cls" == net.minecraft.* ||
-                  "$cls" == com.mojang.blaze3d.* ]]; then
-
-              echo "Inspecting: $cls"
-
-              if javap -protected \
-                -classpath graphics/minecraft.jar \
-                "$cls" > graphics/current.tmp; then
-
-                cat graphics/current.tmp \
-                  >> graphics/methods.txt
-
-                echo "" >> graphics/methods.txt
-
-                case "$cls" in
-
-                  *.Screen|*.PauseScreen|*.Button|*.AbstractWidget)
-                    cat graphics/current.tmp \
-                      >> graphics/screen.txt
-                    ;;
-
-                  *GuiGraphics*|*GuiExtractor*|*.Font|*.Gui)
-                    cat graphics/current.tmp \
-                      >> graphics/rendering.txt
-                    ;;
-
-                  *KeyEvent*|*MouseButton*|*.KeyMapping|*.MouseHandler)
-                    cat graphics/current.tmp \
-                      >> graphics/input.txt
-                    ;;
-
-                esac
-
-              else
-                echo "::warning::Could not inspect $cls"
-              fi
-
-            fi
-
-          done < graphics/classes.txt
-
-      - name: Inspect Fabric GUI libraries
-        run: |
-          python3 <<'PY'
-          import zipfile
-          import io
-
-          result = set()
-
-          keywords = (
-              "HudElement",
-              "HudRender",
-              "ScreenEvents",
-              "ScreenMouseEvents",
-              "ScreenKeyboardEvents",
-              "KeyBindingHelper",
-              "KeyMappingHelper",
-              "ClientTickEvents",
-              "VanillaHudElements",
-              "HudLayer"
-          )
-
-          def inspect_jar(jar):
-              for name in jar.namelist():
-                  if (
-                      name.endswith(".class")
-                      and any(
-                          key in name
-                          for key in keywords
-                      )
-                  ):
-                      result.add(
-                          name[:-6].replace("/", ".")
-                      )
-
-          with zipfile.ZipFile(
-              "build/deps/fabric-api.jar"
-          ) as api:
-              inspect_jar(api)
-
-              for name in api.namelist():
-                  if (
-                      name.startswith("META-INF/jars/")
-                      and name.endswith(".jar")
-                  ):
-                      data = io.BytesIO(api.read(name))
-
-                      with zipfile.ZipFile(data) as nested:
-                          inspect_jar(nested)
-
-          with open(
-              "graphics/fabric-api.txt",
-              "w",
-              encoding="utf-8"
-          ) as report:
-              report.write(
-                  "\n".join(sorted(result)) + "\n"
-              )
-
-          print("Fabric GUI classes:", len(result))
-          PY
-
-      - name: Generate graphics report
-        run: |
-          {
-            echo "## Anora Client 0.3 - Graphics"
-            echo ""
-            echo "### Minecraft libraries"
-            echo ""
-            sed 's/^/    /' graphics/classes.txt
-            echo ""
-            echo "### Fabric API libraries"
-            echo ""
-            sed 's/^/    /' graphics/fabric-api.txt
-            echo ""
-            echo "### Screen methods"
-            echo ""
-            grep -E 'render|extract|init\(|mouseClicked|mouseReleased|keyPressed|onClose|addRenderable' \
-              graphics/screen.txt | head -60 | sed 's/^/    /' || true
-            echo ""
-            echo "### Drawing methods"
-            echo ""
-            grep -E 'fill\(|drawString|drawCenteredString|text\(|fillGradient' \
-              graphics/rendering.txt | head -40 | sed 's/^/    /' || true
-            echo ""
-            echo "### Input methods"
-            echo ""
-            grep -E 'button\(|key\(|x\(|y\(|mouseClicked' \
-              graphics/input.txt | head -30 | sed 's/^/    /' || true
-            echo ""
-            echo "Graphics inspection completed."
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Upload graphics report
-        uses: actions/upload-artifact@v4
-        with:
-          name: Anora-Graphics-Report
-          path: graphics/*.txt
-          if-no-files-found: error
-          retention-days: 14
+              private int panelWidth() {
+                  return Math.max(100, Math.min(320, width - 16));
+          
