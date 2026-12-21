@@ -1,655 +1,221 @@
 name: Anora Client
-
-run-name: "Anora 0.3 - Aurora Update #${{ github.run_number }}"
-
+run-name: "Anora 0.3 - Aurora Fix 1.1 #${{ github.run_number }}"
 on:
   push:
-    branches:
-      - main
+    branches: [main]
   workflow_dispatch:
-
 permissions:
   contents: read
-
 jobs:
   build:
     name: Anora 0.3 - Minecraft 26.3
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-
-    env:
-      MC_VERSION: "26.3"
-      LOADER_VERSION: "0.20.1"
-      API_VERSION: "0.166.2+26.3"
-
     steps:
-      - name: Install Java 25
+      - uses: actions/checkout@v4
+      - name: Check integrity
+        run: |
+          grep -Fxq '# ANORA_END_03' .github/workflows/build.yml || { exit 1; }
+      - name: Java 25
         uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '25'
-
-      - name: Prepare Anora project
+      - name: Deps
         run: |
-          mkdir -p src/dev/anora
-          mkdir -p classes/assets/anora/lang
-          mkdir -p deps
-          mkdir -p output
-          mkdir -p reports
-
-      - name: Download Minecraft 26.3
-        run: |
+          mkdir -p deps src/dev/anora classes/assets/anora/lang output reports
           python3 <<'PY'
-          import os
-          import json
-          import time
-          import hashlib
-          import urllib.request
+          import json,urllib.request,hashlib,time,zipfile
           from concurrent.futures import ThreadPoolExecutor
-
-          version = os.environ["MC_VERSION"]
-
-          def download(url):
-              for attempt in range(3):
-                  try:
-                      request = urllib.request.Request(
-                          url,
-                          headers={"User-Agent": "AnoraClient-Build/0.3"}
-                      )
-                      with urllib.request.urlopen(
-                          request, timeout=90
-                      ) as response:
-                          return response.read()
-                  except Exception:
-                      if attempt == 2:
-                          raise
-                      time.sleep(3)
-
-          def read_json(url):
-              return json.loads(download(url))
-
-          manifest = read_json(
-              "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
-          )
-
-          entry = next(
-              item for item in manifest["versions"]
-              if item["id"] == version
-          )
-
-          metadata = read_json(entry["url"])
-
-          print("Minecraft:", metadata["id"])
-          print("Java:", metadata.get("javaVersion"))
-
-          def save_artifact(artifact, destination):
-              data = download(artifact["url"])
-
-              expected = artifact.get("sha1")
-
-              if expected:
-                  actual = hashlib.sha1(data).hexdigest()
-
-                  if actual != expected:
-                      raise RuntimeError(
-                          "Checksum mismatch: " + destination
-                      )
-
-              with open(destination, "wb") as file:
-                  file.write(data)
-
-          save_artifact(
-              metadata["downloads"]["client"],
-              "deps/minecraft.jar"
-          )
-
-          artifacts = []
-
-          for index, library in enumerate(metadata["libraries"]):
-              artifact = library.get(
-                  "downloads", {}
-              ).get("artifact")
-
-              if not artifact:
-                  continue
-
-              path = artifact.get("path", "")
-
-              if not path.endswith(".jar"):
-                  continue
-
-              if "natives-" in path:
-                  continue
-
-              artifacts.append((
-                  artifact,
-                  "deps/lib-" + str(index) + ".jar"
-              ))
-
-          def worker(item):
-              artifact, destination = item
-              save_artifact(artifact, destination)
-
-          with ThreadPoolExecutor(max_workers=6) as executor:
-              list(executor.map(worker, artifacts))
-
-          print("Minecraft libraries:", len(artifacts))
-          print("Minecraft download completed")
+          def get(url):
+           for n in range(3):
+            try:
+             with urllib.request.urlopen(url,timeout=90) as r: return r.read()
+            except:
+             if n==2: raise
+             time.sleep(3)
+          def save(a,path):
+           d=get(a["url"])
+           if a.get("sha1") and hashlib.sha1(d).hexdigest()!=a["sha1"]: raise
+           open(path,"wb").write(d)
+          v=json.loads(get("https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"))["versions"]
+          e=next(x for x in v if x["id"]=="26.3")
+          mc=json.loads(get(e["url"]))
+          save(mc["downloads"]["client"],"deps/minecraft.jar")
+          ls=[(l["downloads"]["artifact"],f"deps/l{i}.jar") for i,l in enumerate(mc["libraries"]) if l.get("downloads",{}).get("artifact") and "natives-" not in l["downloads"]["artifact"]["path"]]
+          with ThreadPoolExecutor(max_workers=6) as p: list(p.map(lambda i:save(*i),ls))
+          b="https://maven.fabricmc.net/net/fabricmc/"
+          open("deps/l.jar","wb").write(get(b+"fabric-loader/0.20.1/fabric-loader-0.20.1.jar"))
+          open("deps/a.jar","wb").write(get(b+"fabric-api/fabric-api/0.166.2+26.3/fabric-api-0.166.2+26.3.jar"))
+          with zipfile.ZipFile("deps/a.jar") as z:
+           for i,n in enumerate([x for x in z.namelist() if x.startswith("META-INF/jars/") and x.endswith(".jar")]): open(f"deps/f{i}.jar","wb").write(z.read(n))
           PY
-
-      - name: Download Fabric Loader and Fabric API
+      - name: Source
         run: |
-          curl -fL --retry 3 \
-            "https://maven.fabricmc.net/net/fabricmc/fabric-loader/${LOADER_VERSION}/fabric-loader-${LOADER_VERSION}.jar" \
-            -o deps/fabric-loader.jar
-
-          curl -fL --retry 3 \
-            "https://maven.fabricmc.net/net/fabricmc/fabric-api/fabric-api/${API_VERSION}/fabric-api-${API_VERSION}.jar" \
-            -o deps/fabric-api.jar
-
-          python3 <<'PY'
-          import zipfile
-
-          count = 0
-
-          with zipfile.ZipFile("deps/fabric-api.jar") as archive:
-              for entry in archive.namelist():
-                  if entry.startswith("META-INF/jars/") and entry.endswith(".jar"):
-                      destination = "deps/fabric-module-" + str(count) + ".jar"
-
-                      with open(destination, "wb") as file:
-                          file.write(archive.read(entry))
-
-                      count += 1
-
-          print("Fabric modules:", count)
-
-          if count == 0:
-              raise RuntimeError("Fabric API modules not found")
-          PY
-
-      - name: Create Anora configuration
-        run: |
-          cat > src/dev/anora/AnoraConfig.java <<'JAVA'
+          cat > src/dev/anora/AnoraClient.java <<'JAVA'
           package dev.anora;
-
-          import java.nio.file.Files;
-          import java.nio.file.Path;
-          import java.io.InputStream;
-          import java.io.OutputStream;
+          import java.nio.file.*;
           import java.util.Properties;
-
-          import net.fabricmc.loader.api.FabricLoader;
-
-          public final class AnoraConfig {
-
-              public static boolean watermark = true;
-              public static boolean fps = true;
-              public static boolean coordinates = false;
-              public static boolean clock = false;
-
-              public static int theme = 0;
-
-              public static final String[] THEMES = {
-                  "Aurora",
-                  "Sakura",
-                  "Glacier",
-                  "Emerald",
-                  "Sunset",
-                  "Monochrome"
-              };
-
-              private static final int[] PRIMARY = {
-                  0xFF9985FF,
-                  0xFFFF91BF,
-                  0xFF68CFFF,
-                  0xFF54E8AD,
-                  0xFFFF9860,
-                  0xFFE4E4E4
-              };
-
-              private static final int[] SECONDARY = {
-                  0xFF54E8D0,
-                  0xFFFFCEDF,
-                  0xFFA3F4FF,
-                  0xFF99FFD2,
-                  0xFFFFD269,
-                  0xFFA3A3A3
-              };
-
-              private static final Path FILE =
-                  FabricLoader.getInstance()
-                      .getConfigDir()
-                      .resolve("anora")
-                      .resolve("aurora.properties");
-
-              public static int accent() {
-                  return PRIMARY[theme];
-              }
-
-              public static int secondary() {
-                  return SECONDARY[theme];
-              }
-
-              public static String themeName() {
-                  return THEMES[theme];
-              }
-
-              public static void nextTheme() {
-                  theme = (theme + 1) % THEMES.length;
-              }
-
-              public static void load() {
-                  if (!Files.exists(FILE)) {
-                      save();
-                      return;
-                  }
-
-                  Properties properties = new Properties();
-
-                  try (InputStream input = Files.newInputStream(FILE)) {
-                      properties.load(input);
-
-                      watermark = Boolean.parseBoolean(
-                          properties.getProperty("watermark", "true")
-                      );
-
-                      fps = Boolean.parseBoolean(
-                          properties.getProperty("fps", "true")
-                      );
-
-                      coordinates = Boolean.parseBoolean(
-                          properties.getProperty("coordinates", "false")
-                      );
-
-                      clock = Boolean.parseBoolean(
-                          properties.getProperty("clock", "false")
-                      );
-
-                      int selected = Integer.parseInt(
-                          properties.getProperty("theme", "0")
-                      );
-
-                      theme = Math.floorMod(selected, THEMES.length);
-
-                  } catch (Exception exception) {
-                      theme = 0;
-                      System.err.println(
-                          "[Anora] Configuration error: " + exception
-                      );
-                  }
-              }
-
-              public static void save() {
-                  try {
-                      Files.createDirectories(FILE.getParent());
-
-                      Properties properties = new Properties();
-
-                      properties.setProperty(
-                          "watermark", Boolean.toString(watermark)
-                      );
-
-                      properties.setProperty(
-                          "fps", Boolean.toString(fps)
-                      );
-
-                      properties.setProperty(
-                          "coordinates", Boolean.toString(coordinates)
-                      );
-
-                      properties.setProperty(
-                          "clock", Boolean.toString(clock)
-                      );
-
-                      properties.setProperty(
-                          "theme", Integer.toString(theme)
-                      );
-
-                      try (OutputStream output =
-                              Files.newOutputStream(FILE)) {
-
-                          properties.store(
-                              output,
-                              "Anora Client 0.3 - Aurora Update"
-                          );
-                      }
-
-                  } catch (Exception exception) {
-                      System.err.println(
-                          "[Anora] Save error: " + exception
-                      );
-                  }
-              }
-          }
-          JAVA
-
-      - name: Create Aurora graphics engine
-        run: |
-          cat > src/dev/anora/Aurora.java <<'JAVA'
-          package dev.anora;
-
-          import net.minecraft.client.gui.GuiGraphicsExtractor;
-
-          public final class Aurora {
-
-              public static final int BACKGROUND = 0xF20C0E18;
-              public static final int SURFACE = 0xED171A28;
-              public static final int HOVER = 0xF024293D;
-              public static final int TEXT = 0xFFF2F3FF;
-              public static final int MUTED = 0xFFA2A8C4;
-
-              public static void panel(
-                  GuiGraphicsExtractor graphics,
-                  int x,
-                  int y,
-                  int width,
-                  int height,
-                  int color
-              ) {
-                  if (width <= 0 || height <= 0) {
-                      return;
-                  }
-
-                  if (width < 8 || height < 8) {
-                      graphics.fill(
-                          x, y,
-                          x + width, y + height,
-                          color
-                      );
-                      return;
-                  }
-
-                  graphics.fill(
-                      x + 3, y,
-                      x + width - 3, y + 1,
-                      color
-                  );
-
-                  graphics.fill(
-                      x + 1, y + 1,
-                      x + width - 1, y + 3,
-                      color
-                  );
-
-                  graphics.fill(
-                      x, y + 3,
-                      x + width, y + height - 3,
-                      color
-                  );
-
-                  graphics.fill(
-                      x + 1, y + height - 3,
-                      x + width - 1, y + height - 1,
-                      color
-                  );
-
-                  graphics.fill(
-                      x + 3, y + height - 1,
-                      x + width - 3, y + height,
-                      color
-                  );
-              }
-
-              public static int mix(int first, int second, float amount) {
-                  amount = Math.max(0.0f, Math.min(1.0f, amount));
-
-                  int red = (int)(
-                      ((first >> 16) & 255) * (1.0f - amount)
-                      + ((second >> 16) & 255) * amount
-                  );
-
-                  int green = (int)(
-                      ((first >> 8) & 255) * (1.0f - amount)
-                      + ((second >> 8) & 255) * amount
-                  );
-
-                  int blue = (int)(
-                      (first & 255) * (1.0f - amount)
-                      + (second & 255) * amount
-                  );
-
-                  return 0xFF000000
-                      | (red << 16)
-                      | (green << 8)
-                      | blue;
-              }
-
-              public static void gradient(
-                  GuiGraphicsExtractor graphics,
-                  int x,
-                  int y,
-                  int width,
-                  int height
-              ) {
-                  if (width <= 0) {
-                      return;
-                  }
-
-                  int steps = Math.min(48, width);
-
-                  for (int i = 0; i < steps; i++) {
-                      int start = x + width * i / steps;
-                      int end = x + width * (i + 1) / steps;
-
-                      float progress = i / (float)Math.max(1, steps - 1);
-
-                      graphics.fill(
-                          start,
-                          y,
-                          end,
-                          y + height,
-                          mix(
-                              AnoraConfig.accent(),
-                              AnoraConfig.secondary(),
-                              progress
-                          )
-                      );
-                  }
-              }
-          }
-          JAVA
-
-      - name: Create Anora HUD
-        run: |
-          cat > src/dev/anora/AnoraHud.java <<'JAVA'
-          package dev.anora;
-
           import java.time.LocalTime;
           import java.time.format.DateTimeFormatter;
-
-          import net.minecraft.client.Minecraft;
+          import net.fabricmc.api.ClientModInitializer;
+          import net.fabricmc.loader.api.FabricLoader;
+          import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+          import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
+          import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
+          import net.minecraft.client.*;
           import net.minecraft.client.gui.GuiGraphicsExtractor;
-
-          public final class AnoraHud {
-
-              private static final DateTimeFormatter TIME =
-                  DateTimeFormatter.ofPattern("HH:mm");
-
-              private static long lastSecond = -1;
-              private static String cachedTime = "";
-
-              private static String currentTime() {
-                  long second = System.currentTimeMillis() / 1000L;
-
-                  if (second != lastSecond) {
-                      cachedTime = LocalTime.now().format(TIME);
-                      lastSecond = second;
-                  }
-
-                  return cachedTime;
-              }
-
-              private static void append(
-                  StringBuilder builder,
-                  String value
-              ) {
-                  if (builder.length() > 0) {
-                      builder.append("  |  ");
-                  }
-
-                  builder.append(value);
-              }
-
-              public static void draw(GuiGraphicsExtractor graphics) {
-                  Minecraft client = Minecraft.getInstance();
-
-                  if (client.player == null || client.level == null) {
-                      return;
-                  }
-
-                  int x = 7;
-                  int y = 7;
-
-                  StringBuilder line = new StringBuilder();
-
-                  if (AnoraConfig.watermark) {
-                      append(line, "ANORA");
-                  }
-
-                  if (AnoraConfig.fps) {
-                      append(line, client.getFps() + " FPS");
-                  }
-
-                  if (AnoraConfig.clock) {
-                      append(line, currentTime());
-                  }
-
-                  if (line.length() > 0) {
-                      String value = line.toString();
-
-                      int width = client.font.width(value) + 16;
-
-                      Aurora.panel(
-                          graphics,
-                          x + 1, y + 2,
-                          width, 21,
-                          0x55000000
-                      );
-
-                      Aurora.panel(
-                          graphics,
-                          x, y,
-                          width, 21,
-                          0xDC101320
-                      );
-
-                      Aurora.gradient(
-                          graphics,
-                          x + 4, y,
-                          width - 8, 2
-                      );
-
-                      graphics.text(
-                          client.font,
-                          value,
-                          x + 8, y + 7,
-                          Aurora.TEXT
-                      );
-
-                      if (AnoraConfig.watermark) {
-                          graphics.text(
-                              client.font,
-                              "ANORA",
-                              x + 8, y + 7,
-                              AnoraConfig.accent()
-                          );
-                      }
-
-                      y += 25;
-                  }
-
-                  if (AnoraConfig.coordinates) {
-                      int px = (int)Math.floor(client.player.getX());
-                      int py = (int)Math.floor(client.player.getY());
-                      int pz = (int)Math.floor(client.player.getZ());
-
-                      String coordinates =
-                          "XYZ  " + px + "  " + py + "  " + pz;
-
-                      int width = client.font.width(coordinates) + 16;
-
-                      Aurora.panel(
-                          graphics,
-                          x, y,
-                          width, 20,
-                          0xDC101320
-                      );
-
-                      graphics.fill(
-                          x + 2, y + 4,
-                          x + 4, y + 16,
-                          AnoraConfig.secondary()
-                      );
-
-                      graphics.text(
-                          client.font,
-                          coordinates,
-                          x + 8, y + 6,
-                          Aurora.TEXT
-                      );
-                  }
-              }
+          import net.minecraft.client.gui.screens.Screen;
+          import net.minecraft.client.input.MouseButtonEvent;
+          import net.minecraft.resources.Identifier;
+          import net.minecraft.network.chat.Component;
+          import com.mojang.blaze3d.platform.InputConstants;
+          public final class AnoraClient implements ClientModInitializer {
+           static final String[] names={"Watermark","FPS Counter","Coordinates","Clock","Theme"},ru={"Водяной знак","Счётчик FPS","Координаты","Часы","Цветовая тема"},help={"Показывает название Anora.","Показывает FPS.","Показывает X, Y, Z.","Показывает время.","Смена темы."},themes={"Aurora","Sakura","Glacier","Emerald","Sunset","Monochrome"};
+           static final int[] colors={0xFF9985FF,0xFFFF91BF,0xFF68CFFF,0xFF54E8AD,0xFFFF9860,0xFFE4E4E4},second={0xFF54E8D0,0xFFFFCEDF,0xFFA3F4FF,0xFF99FFD2,0xFFFFD269,0xFFA3A3A3};
+           static boolean[] active={true,true,false,false};
+           static int theme=0;
+           static KeyMapping menu;
+           static final Path file=FabricLoader.getInstance().getConfigDir().resolve("anora").resolve("aurora.properties");
+           static void save(){
+            try{
+             Files.createDirectories(file.getParent());
+             Properties p=new Properties();
+             for(int i=0;i<4;i++)p.setProperty(names[i],""+active[i]);
+             p.setProperty("theme",""+theme);
+             try(var o=Files.newOutputStream(file)){p.store(o,"Anora");}
+            }catch(Exception e){}
+           }
+           static void load(){
+            if(!Files.exists(file)){save();return;}
+            try(var i=Files.newInputStream(file)){
+             Properties p=new Properties();p.load(i);
+             for(int j=0;j<4;j++)active[j]=Boolean.parseBoolean(p.getProperty(names[j],""+active[j]));
+             theme=Math.floorMod(Integer.parseInt(p.getProperty("theme","0")),6);
+            }catch(Exception e){}
+           }
+           static void box(GuiGraphicsExtractor g,int x,int y,int w,int h,int c){
+            if(w<7||h<7){g.fill(x,y,x+w,y+h,c);return;}
+            g.fill(x+3,y,x+w-3,y+1,c);g.fill(x+1,y+1,x+w-1,y+3,c);g.fill(x,y+3,x+w,y+h-3,c);g.fill(x+1,y+h-3,x+w-1,y+h-1,c);g.fill(x+3,y+h-1,x+w-3,y+h,c);
+           }
+           static void hud(GuiGraphicsExtractor g){
+            Minecraft mc=Minecraft.getInstance();
+            if(mc.player==null)return;
+            String l="";
+            if(active[0])l="ANORA";
+            if(active[1])l+=(l.isEmpty()?"":"  |  ")+mc.getFps()+" FPS";
+            if(active[3])l+=(l.isEmpty()?"":"  |  ")+LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm"));
+            int y=7;
+            if(!l.isEmpty()){
+             int w=mc.font.width(l)+16;
+             box(g,8,y+2,w,21,0x55000000);box(g,7,y,w,21,0xE0101320);
+             for(int i=0;i<32;i++)g.fill(11+(w-8)*i/32,y,11+(w-8)*(i+1)/32,y+2,mix(colors[theme],second[theme],i,31));
+             g.text(mc.font,l,15,y+7,0xFFF2F3FF);if(active[0])g.text(mc.font,"ANORA",15,y+7,colors[theme]);
+             y+=25;
+            }
+            if(active[2]){
+             String t="XYZ  "+(int)mc.player.getX()+"  "+(int)mc.player.getY()+"  "+(int)mc.player.getZ();
+             box(g,7,y,mc.font.width(t)+16,20,0xE0101320);g.fill(9,y+4,11,y+16,second[theme]);g.text(mc.font,t,15,y+6,0xFFF2F3FF);
+            }
+           }
+           static int mix(int a,int b,int i,int n){
+            int c=0xFF000000;
+            for(int s=0;s<=16;s+=8)c|=(((a>>s&255)*(n-i)+(b>>s&255)*i)/n)<<s;
+            return c;
+           }
+           public void onInitializeClient(){
+            load();menu=new KeyMapping("key.anora.menu",__KEY__,__CATEGORY__);
+            KeyMappingHelper.__REGISTER__(menu);HudElementRegistry.__HUD__(__ID__,(g,d)->hud(g));
+            ClientTickEvents.END_CLIENT_TICK.register(mc->{while(menu.consumeClick()){if(mc.player!=null&&__FREE__){__OPEN__}}});
+           }
+           static final class M extends Screen {
+            int h=-1,p=-1;long o,ha,pa;
+            M(){super(Component.literal("Anora"));}
+            @Override protected void init(){o=System.currentTimeMillis();h=p=-1;}
+            int w(){return Math.max(100,Math.min(320,width-16));}
+            int rh(){return Math.max(15,Math.min(25,(height-100)/5));}
+            int x(){return (width-w())/2;}
+            int y(){return (height-(88+rh()*5))/2;}
+            int r(int i){return y()+40+rh()*i;}
+            @Override public void extractRenderState(GuiGraphicsExtractor g,int mx,int my,float d){
+             long n=System.currentTimeMillis();float t=Math.max(0,Math.min(1,(n-o)/220f));t=1-(1-t)*(1-t);
+             int ax=x(),ay=y(),aw=w(),ah=88+rh()*5;
+             g.fill(0,0,width,height,((int)(140*t)<<24)|0x080A13);box(g,ax+3,ay+5,aw,ah,0x65000000);box(g,ax,ay,aw,ah,0xF20C0E18);
+             for(int i=0;i<(int)((aw-10)*t);i++)g.fill(ax+5+i,ay,ax+6+i,ay+2,mix(colors[theme],second[theme],i,aw-11));
+             g.text(font,"ANORA",ax+13,ay+11,colors[theme]);g.text(font,"0.3",ax+51,ay+11,0xFFA2A8C4);
+             boolean c=mx>=ax+aw-49&&mx<ax+aw-8&&my>=ay+9&&my<ay+28;
+             box(g,ax+aw-49,ay+9,41,19,c?0xFF733C58:0xFF191D2B);g.text(font,"CLOSE",ax+aw-43,ay+15,c?0xFFFFAFC4:0xFFF2F3FF);
+             int cu=(mx<ax+10||mx>=ax+aw-10)?-1:-1;
+             for(int i=0;i<5;i++)if(my>=r(i)&&my<r(i)+rh()-2)cu=i;
+             if(cu!=h){h=cu;ha=n;}
+             for(int i=0;i<5;i++){
+              int ry=r(i),hh=rh()-2,ty=ry+(hh-8)/2;
+              box(g,ax+10,ry,aw-20,hh,(h==i||p==i)?0xFF282E45:0xF0171A28);g.text(font,names[i],ax+19,ty,0xFFF2F3FF);
+              if(i==4){String s=themes[theme];g.text(font,s,ax+aw-19-font.width(s),ty,colors[theme]);}
+              else{int sx=ax+aw-45,sy=ry+(hh-11)/2;box(g,sx,sy,26,11,active[i]?colors[theme]:0xFF394057);box(g,sx+(active[i]?16:2),sy+2,8,7,active[i]?0xFFFFFFFF:0xFF9DA4BE);}
+             }
+             int b=r(5)+4;box(g,ax+10,b,aw-20,32,0xE5121625);
+             int tip=(p>=0&&n-pa>=500)?p:(h>=0&&n-ha>=500?h:-1);
+             g.text(font,tip<0?"Anora Client":ru[tip],ax+18,b+5,second[theme]);g.text(font,tip<0?"Удерживайте для подсказки":help[tip],ax+18,b+18,tip<0?0xFFA2A8C4:0xFFF2F3FF);
+            }
+            @Override public boolean mouseClicked(MouseButtonEvent e,boolean t){
+             if(e.button()!=0)return false;
+             if(e.x()>=x()+w()-49&&e.x()<x()+w()-8&&e.y()>=y()+9&&e.y()<y()+28){onClose();return true;}
+             p=(e.x()<x()+10||e.x()>=x()+w()-10)?-1:-1;
+             for(int i=0;i<5;i++)if(e.y()>=r(i)&&e.y()<r(i)+rh()-2)p=i;
+             pa=System.currentTimeMillis();return p>=0;
+            }
+            @Override public boolean mouseReleased(MouseButtonEvent e){
+             if(e.button()==0&&p>=0){
+              int cu=(e.x()<x()+10||e.x()>=x()+w()-10)?-1:-1;
+              for(int i=0;i<5;i++)if(e.y()>=r(i)&&e.y()<r(i)+rh()-2)cu=i;
+              if(cu==p&&System.currentTimeMillis()-pa<500){if(p==4)theme=(theme+1)%6;else active[p]=!active[p];save();}
+              p=-1;return true;
+             }return false;
+            }
+            @Override public boolean isPauseScreen(){return false;}
+           }
           }
           JAVA
-
-      - name: Create Aurora ClickGUI
+      - name: API
         run: |
-          cat > src/dev/anora/AnoraScreen.java <<'JAVA'
-          package dev.anora;
+          python3 <<'PY'
+          import subprocess,re,os
+          def j(n): return subprocess.run(["javap","-public","-classpath","deps/*",n],capture_output=True,text=True).stdout
+          m,f="net.minecraft.client.","net.fabricmc.fabric.api.client."
+          i={k:j(v) for k,v in {"h":f+"keymapping.v1.KeyMappingHelper","c":m+"KeyMapping$Category","r":f+"rendering.v1.hud.HudElementRegistry","id":"net.minecraft.resources.Identifier","in":m+"com.mojang.blaze3d.platform.InputConstants","mc":m+"Minecraft","g":m+"gui.Gui"}.items()}
+          v={}
+          v["REGISTER"]="registerKeyMapping" if "registerKeyMapping(" in i["h"] else "registerKeyBinding"
+          v["CATEGORY"]="KeyMapping.Category.MISC" if " MISC;" in i["c"] else "KeyMapping.Category.GAMEPLAY"
+          v["HUD"]="addLast" if "addLast(" in i["r"] else "addFirst"
+          v["ID"]='Identifier.fromNamespaceAndPath("anora","w")' if "fromNamespaceAndPath(" in i["id"] else 'Identifier.parse("anora:w")'
+          for k in ["KEY_RSHIFT","KEY_RIGHT_SHIFT","KEY_RIGHTSHIFT"]:
+           if k in i["in"]: v["KEY"]="InputConstants."+k; break
+          if "KEY" not in v: v["KEY"]='InputConstants.getKey("key.keyboard.right.shift").getValue()'
+          s="net.minecraft.client.gui.screens.Screen"
+          if "setScreen("+s+")" in i["mc"]: v["OPEN"]="mc.setScreen(new M());"
+          elif "setScreen("+s+")" in i["g"]: v["OPEN"]="mc.gui.setScreen(new M());"
+          else: v["OPEN"]="mc.setScreenAndShow(new M());"
+          v["FREE"]="mc.getScreen()==null" if "getScreen();" in i["mc"] else "mc.mouseHandler.isMouseGrabbed()"
+          src=open("src/dev/anora/AnoraClient.java").read()
+          for k,val in v.items(): src=src.replace("__"+k+"__",val)
+          open("src/dev/anora/AnoraClient.java","w").write(src)
+          PY
+      - name: Meta
+        run: |
+          cat > classes/fabric.mod.json <<'JSON'
+          {"schemaVersion":1,"id":"anora","version":"0.3.0","name":"Anora","environment":"client","entrypoints":{"client":["dev.anora.AnoraClient"]},"depends":{"fabricloader":">=0.20.1","minecraft":"26.3","java":">=25","fabric-api":">=0.166.2"}}
+          JSON
+          mkdir -p classes/assets/anora/lang
+          echo '{"key.anora.menu":"Anora"}' > classes/assets/anora/lang/en_us.json
+          echo '{"key.anora.menu":"Anora"}' > classes/assets/anora/lang/ru_ru.json
+      - name: Compile
+        run: |
+          javac --release 25 -cp "deps/*" -d classes src/dev/anora/AnoraClient.java
+          jar --create --file output/AnoraClient-0.3.jar -C classes .
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: AnoraClient-0.3-Aurora
+          path: output/*.jar
 
-          import net.minecraft.client.gui.screens.Screen;
-          import net.minecraft.client.gui.GuiGraphicsExtractor;
-          import net.minecraft.client.input.MouseButtonEvent;
-          import net.minecraft.network.chat.Component;
-
-          public final class AnoraScreen extends Screen {
-
-              private static final String[] NAMES = {
-                  "Watermark",
-                  "FPS Counter",
-                  "Coordinates",
-                  "Clock",
-                  "Theme"
-              };
-
-              private static final String[] TRANSLATIONS = {
-                  "Водяной знак",
-                  "Счётчик FPS",
-                  "Координаты",
-                  "Часы",
-                  "Цветовая тема"
-              };
-
-              private static final String[] DESCRIPTIONS = {
-                  "Показывает название Anora на экране.",
-                  "Показывает количество кадров в секунду.",
-                  "Показывает положение игрока: X, Y, Z.",
-                  "Показывает текущее время устройства.",
-                  "Нажмите для смены оформления клиента."
-              };
-
-              private long openedAt;
-
-              private int hovered = -1;
-              private long hoverStarted;
-
-              private int pressed = -1;
-              private long pressStarted;
-
-              private static final long HOLD_DELAY = 500L;
-
-              public AnoraScreen() {
-                  super(Component.literal("Anora Client"));
-              }
-
-              @Override
-              protected void init() {
-                  openedAt = System.currentTimeMillis();
-                  hovered = -1;
-                  pressed = -1;
-              }
-
-              private int panelWidth() {
-                  return Math.max(100, Math.min(320, width - 16));
-          
+# ANORA_END_03
