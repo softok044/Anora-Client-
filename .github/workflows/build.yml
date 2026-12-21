@@ -1,4 +1,4 @@
-name: Anora Client Build
+name: Anora Client 0.2
 
 on:
   push:
@@ -11,52 +11,129 @@ permissions:
 
 jobs:
   build:
-    name: Build Anora Client
+    name: Anora 0.2 - Minecraft 26.3
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Java 21
-        uses: actions/setup-java@v4
+      - name: Install Java 25
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: '21'
+          java-version: '25'
 
       - name: Prepare project
         run: |
+          mkdir -p build/src/dev/anora
           mkdir -p build/classes
           mkdir -p build/libs
           mkdir -p build/deps
-          mkdir -p build/src/dev/anora
 
       - name: Download Fabric Loader
         run: |
           curl -fL --retry 3 \
-            https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.18.4/fabric-loader-0.18.4.jar \
+            https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.20.1/fabric-loader-0.20.1.jar \
             -o build/deps/fabric-loader.jar
 
-      - name: Generate Anora core
+      - name: Check Fabric API
+        run: |
+          curl -fL --retry 3 \
+            "https://maven.fabricmc.net/net/fabricmc/fabric-api/fabric-api/0.166.2+26.3/fabric-api-0.166.2+26.3.jar" \
+            -o build/deps/fabric-api.jar
+
+          unzip -tq build/deps/fabric-api.jar
+
+      - name: Generate Anora Client
         run: |
           cat > build/src/dev/anora/AnoraClient.java <<'EOF'
           package dev.anora;
 
           import net.fabricmc.api.ClientModInitializer;
+          import net.fabricmc.loader.api.FabricLoader;
+          import java.nio.file.Files;
+          import java.nio.file.Path;
+          import java.nio.file.StandardOpenOption;
+          import java.io.IOException;
+          import java.time.Instant;
 
-          public final class AnoraClient implements ClientModInitializer {
+          public final class AnoraClient
+                  implements ClientModInitializer {
 
               public static final String NAME = "Anora Client";
-              public static final String VERSION = "0.1.0-beta";
+              public static final String VERSION = "0.2.0-beta";
 
               @Override
               public void onInitializeClient() {
-                  System.out.println("[Anora] =========================");
-                  System.out.println("[Anora] Anora Client initialized");
+                  var loader = FabricLoader.getInstance();
+
+                  System.out.println("[Anora] Client initialized");
                   System.out.println("[Anora] Version: " + VERSION);
-                  System.out.println("[Anora] Theme: Aurora Glass");
                   System.out.println("[Anora] Beyond the ordinary.");
-                  System.out.println("[Anora] =========================");
+
+                  Path directory = loader.getConfigDir()
+                          .resolve("anora");
+
+                  try {
+                      Files.createDirectories(directory);
+
+                      Path config = directory.resolve("settings.json");
+
+                      if (Files.notExists(config)) {
+                          Files.writeString(config, """
+                              {
+                                "version": "0.2.0-beta",
+                                "theme": "Aurora Glass",
+                                "language": "en",
+                                "tooltipLanguage": "ru",
+                                "tooltipDelay": 500,
+                                "primaryColor": "#8B7CFF",
+                                "secondaryColor": "#54E8D0",
+                                "backgroundColor": "#0B0D14",
+                                "touchscreen": true,
+                                "performanceProfile": "Balanced"
+                              }
+                              """, StandardOpenOption.CREATE_NEW);
+                      }
+
+                      StringBuilder report = new StringBuilder();
+
+                      report.append("ANORA CLIENT 0.2 BETA\n");
+                      report.append("Loaded successfully\n");
+                      report.append("Time: ")
+                            .append(Instant.now())
+                            .append("\n");
+
+                      report.append("Java: ")
+                            .append(Runtime.version())
+                            .append("\n");
+
+                      report.append("Loaded mods: ")
+                            .append(loader.getAllMods().size())
+                            .append("\n\n");
+
+                      loader.getAllMods().stream()
+                          .map(mod -> mod.getMetadata().getId()
+                              + " : "
+                              + mod.getMetadata()
+                                  .getVersion()
+                                  .getFriendlyString())
+                          .sorted()
+                          .forEach(line ->
+                              report.append(line).append("\n"));
+
+                      Files.writeString(
+                          directory.resolve("startup.txt"),
+                          report.toString()
+                      );
+
+                      System.out.println(
+                          "[Anora] Configuration initialized"
+                      );
+
+                  } catch (IOException error) {
+                      System.err.println(
+                          "[Anora] Error: " + error.getMessage()
+                      );
+                  }
               }
           }
           EOF
@@ -67,9 +144,9 @@ jobs:
           {
             "schemaVersion": 1,
             "id": "anora",
-            "version": "0.1.0-beta",
+            "version": "0.2.0-beta",
             "name": "Anora Client",
-            "description": "Anora Visual Client for MojoLauncher",
+            "description": "Aurora Glass visual client for MojoLauncher",
             "authors": ["softok044"],
             "environment": "client",
             "entrypoints": {
@@ -78,17 +155,19 @@ jobs:
               ]
             },
             "depends": {
-              "fabricloader": ">=0.18.4",
-              "minecraft": "1.21.11",
-              "java": ">=21"
+              "fabricloader": ">=0.20.1",
+              "minecraft": "26.3",
+              "java": ">=25",
+              "fabric-api": ">=0.166.2"
             }
           }
           EOF
 
       - name: Compile Anora Client
         run: |
-          javac --release 21 \
+          javac --release 25 \
             -encoding UTF-8 \
+            -proc:none \
             -cp build/deps/fabric-loader.jar \
             -d build/classes \
             build/src/dev/anora/AnoraClient.java
@@ -96,18 +175,18 @@ jobs:
       - name: Package Anora Client
         run: |
           jar --create \
-            --file build/libs/AnoraClient-0.1-Beta.jar \
+            --file build/libs/AnoraClient-0.2-Beta-26.3.jar \
             -C build/classes .
 
       - name: Verify JAR
         run: |
-          jar tf build/libs/AnoraClient-0.1-Beta.jar
-          unzip -t build/libs/AnoraClient-0.1-Beta.jar
+          unzip -t build/libs/AnoraClient-0.2-Beta-26.3.jar
+          jar tf build/libs/AnoraClient-0.2-Beta-26.3.jar
 
       - name: Upload Anora Client
         uses: actions/upload-artifact@v4
         with:
-          name: AnoraClient-0.1-Beta
-          path: build/libs/AnoraClient-0.1-Beta.jar
+          name: AnoraClient-0.2-Beta-26.3
+          path: build/libs/AnoraClient-0.2-Beta-26.3.jar
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 30
