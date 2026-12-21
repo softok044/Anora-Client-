@@ -1,5 +1,5 @@
 name: Anora Client
-run-name: "Anora 0.3 - Aurora Fix 1.1 #${{ github.run_number }}"
+run-name: "Anora 0.3 - Aurora Fix 1.2 #${{ github.run_number }}"
 on:
   push:
     branches: [main]
@@ -142,10 +142,10 @@ jobs:
              g.fill(0,0,width,height,((int)(140*t)<<24)|0x080A13);box(g,ax+3,ay+5,aw,ah,0x65000000);box(g,ax,ay,aw,ah,0xF20C0E18);
              for(int i=0;i<(int)((aw-10)*t);i++)g.fill(ax+5+i,ay,ax+6+i,ay+2,mix(colors[theme],second[theme],i,aw-11));
              g.text(font,"ANORA",ax+13,ay+11,colors[theme]);g.text(font,"0.3",ax+51,ay+11,0xFFA2A8C4);
-             boolean c=mx>=ax+aw-49&&mx<ax+aw-8&&my>=ay+9&&my<ay+28;
+             boolean c=mx>=ax+aw-60&&mx<ax+aw&&my>=ay&&my<ay+40;
              box(g,ax+aw-49,ay+9,41,19,c?0xFF733C58:0xFF191D2B);g.text(font,"CLOSE",ax+aw-43,ay+15,c?0xFFFFAFC4:0xFFF2F3FF);
-             int cu=(mx<ax+10||mx>=ax+aw-10)?-1:-1;
-             for(int i=0;i<5;i++)if(my>=r(i)&&my<r(i)+rh()-2)cu=i;
+             int cu=-1;
+             if(mx>=ax+5&&mx<ax+aw-5)for(int i=0;i<5;i++)if(my>=r(i)&&my<r(i)+rh())cu=i;
              if(cu!=h){h=cu;ha=n;}
              for(int i=0;i<5;i++){
               int ry=r(i),hh=rh()-2,ty=ry+(hh-8)/2;
@@ -159,20 +159,22 @@ jobs:
             }
             @Override public boolean mouseClicked(MouseButtonEvent e,boolean t){
              if(e.button()!=0)return false;
-             if(e.x()>=x()+w()-49&&e.x()<x()+w()-8&&e.y()>=y()+9&&e.y()<y()+28){onClose();return true;}
-             p=(e.x()<x()+10||e.x()>=x()+w()-10)?-1:-1;
-             for(int i=0;i<5;i++)if(e.y()>=r(i)&&e.y()<r(i)+rh()-2)p=i;
+             if(e.x()>=x()+w()-60&&e.x()<x()+w()&&e.y()>=y()&&e.y()<y()+40){onClose();return true;}
+             p=-1;
+             if(e.x()>=x()+5&&e.x()<x()+w()-5)for(int i=0;i<5;i++)if(e.y()>=r(i)&&e.y()<r(i)+rh())p=i;
              pa=System.currentTimeMillis();return p>=0;
             }
             @Override public boolean mouseReleased(MouseButtonEvent e){
              if(e.button()==0&&p>=0){
-              int cu=(e.x()<x()+10||e.x()>=x()+w()-10)?-1:-1;
-              for(int i=0;i<5;i++)if(e.y()>=r(i)&&e.y()<r(i)+rh()-2)cu=i;
+              int cu=-1;
+              if(e.x()>=x()+5&&e.x()<x()+w()-5)for(int i=0;i<5;i++)if(e.y()>=r(i)&&e.y()<r(i)+rh())cu=i;
               if(cu==p&&System.currentTimeMillis()-pa<500){if(p==4)theme=(theme+1)%6;else active[p]=!active[p];save();}
               p=-1;return true;
              }return false;
             }
             @Override public boolean isPauseScreen(){return false;}
+            @Override public void onClose(){save();Minecraft.getInstance().setScreen(null);super.onClose();}
+            @Override public boolean shouldCloseOnEsc(){return true;}
            }
           }
           JAVA
@@ -203,7 +205,7 @@ jobs:
       - name: Meta
         run: |
           cat > classes/fabric.mod.json <<'JSON'
-          {"schemaVersion":1,"id":"anora","version":"0.3.0","name":"Anora","environment":"client","entrypoints":{"client":["dev.anora.AnoraClient"]},"depends":{"fabricloader":">=0.20.1","minecraft":"26.3","java":">=25","fabric-api":">=0.166.2"}}
+          {"schemaVersion":1,"id":"anora","version":"0.3.1","name":"Anora","environment":"client","entrypoints":{"client":["dev.anora.AnoraClient"]},"depends":{"fabricloader":">=0.20.1","minecraft":"26.3","java":">=25","fabric-api":">=0.166.2"}}
           JSON
           mkdir -p classes/assets/anora/lang
           echo '{"key.anora.menu":"Anora"}' > classes/assets/anora/lang/en_us.json
@@ -211,11 +213,10 @@ jobs:
       - name: Compile
         run: |
           javac --release 25 -cp "deps/*" -d classes src/dev/anora/AnoraClient.java
-          jar --create --file output/AnoraClient-0.3.jar -C classes .
+          jar --create --file output/AnoraClient-0.3.1.jar -C classes .
       - name: Upload
         uses: actions/upload-artifact@v4
         with:
-          name: AnoraClient-0.3-Aurora
+          name: AnoraClient-0.3.1-Aurora
           path: output/*.jar
-
 # ANORA_END_03
