@@ -1,5 +1,5 @@
 name: Anora Client
-run-name: "Anora 0.3 - Aurora Fix 1.3 #${{ github.run_number }}"
+run-name: "Anora 0.3 - Aurora Fix 1.4 #${{ github.run_number }}"
 on:
   push:
     branches: [main]
@@ -64,6 +64,7 @@ jobs:
           import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
           import net.minecraft.client.*;
           import net.minecraft.client.gui.GuiGraphicsExtractor;
+          import net.minecraft.client.gui.components.Button;
           import net.minecraft.client.gui.screens.Screen;
           import net.minecraft.client.input.MouseButtonEvent;
           import net.minecraft.resources.Identifier;
@@ -122,68 +123,51 @@ jobs:
             for(int s=0;s<=16;s+=8)c|=(((a>>s&255)*(n-i)+(b>>s&255)*i)/n)<<s;
             return c;
            }
+           static Component label(int i){
+            return Component.literal(names[i]+": "+(i==4?themes[theme]:(active[i]?"ON":"OFF")));
+           }
            public void onInitializeClient(){
             load();menu=new KeyMapping("key.anora.menu",__KEY__,__CATEGORY__);
             KeyMappingHelper.__REGISTER__(menu);HudElementRegistry.__HUD__(__ID__,(g,d)->hud(g));
             ClientTickEvents.END_CLIENT_TICK.register(mc->{while(menu.consumeClick()){if(mc.player!=null&&__FREE__){__OPEN__}}});
            }
            static final class M extends Screen {
-            int h=-1,p=-1;long o,ha,pa;
+            int tip=-1;
             M(){super(Component.literal("Anora"));}
-            @Override protected void init(){o=System.currentTimeMillis();h=p=-1;}
             int w(){return Math.max(100,Math.min(320,width-16));}
             int rh(){return Math.max(18,Math.min(26,(height-100)/5));}
             int h(){return 88+rh()*5;}
             int x(){return (width-w())/2;}
             int y(){return (height-h())/2;}
             int r(int i){return y()+40+rh()*i;}
-            boolean closeAt(double mx,double my){return mx>=x()+w()-65&&mx<=x()+w()+5&&my>=y()-5&&my<=y()+35;}
-            @Override public void extractRenderState(GuiGraphicsExtractor g,int mx,int my,float d){
-             long n=System.currentTimeMillis();float t=Math.max(0,Math.min(1,(n-o)/220f));t=1-(1-t)*(1-t);
-             int ax=x(),ay=y(),aw=w(),ah=h();
-             g.fill(0,0,width,height,((int)(140*t)<<24)|0x080A13);box(g,ax+3,ay+5,aw,ah,0x65000000);box(g,ax,ay,aw,ah,0xF20C0E18);
-             for(int i=0;i<(int)((aw-10)*t);i++)g.fill(ax+5+i,ay,ax+6+i,ay+2,mix(colors[theme],second[theme],i,Math.max(1,aw-11)));
-             g.text(font,"ANORA",ax+13,ay+11,colors[theme]);g.text(font,"0.3",ax+51,ay+11,0xFFA2A8C4);
-             boolean c=closeAt(mx,my);
-             box(g,ax+aw-52,ay+8,46,21,c?0xFF733C58:0xFF191D2B);g.text(font,"CLOSE",ax+aw-44,ay+15,c?0xFFFFAFC4:0xFFF2F3FF);
-             int cu=-1;
-             if(mx>=ax+5&&mx<=ax+aw-5)for(int i=0;i<5;i++)if(my>=r(i)-2&&my<r(i)+rh())cu=i;
-             if(cu!=h){h=cu;ha=n;}
+            @Override protected void init(){
              for(int i=0;i<5;i++){
-              int ry=r(i),hh=rh()-2,ty=ry+(hh-8)/2;
-              box(g,ax+10,ry,aw-20,hh,(h==i||p==i)?0xFF282E45:0xF0171A28);g.text(font,names[i],ax+19,ty,0xFFF2F3FF);
-              if(i==4){String s=themes[theme];g.text(font,s,ax+aw-19-font.width(s),ty,colors[theme]);}
-              else{int sx=ax+aw-45,sy=ry+(hh-11)/2;box(g,sx,sy,26,11,active[i]?colors[theme]:0xFF394057);box(g,sx+(active[i]?16:2),sy+2,8,7,active[i]?0xFFFFFFFF:0xFF9DA4BE);}
+              final int k=i;
+              addRenderableWidget(Button.builder(label(k),b->{
+               if(k==4)theme=(theme+1)%6;else active[k]=!active[k];
+               tip=k;b.setMessage(label(k));save();
+              }).bounds(x()+10,r(k),w()-20,rh()-2).build());
              }
+             addRenderableWidget(Button.builder(Component.literal("CLOSE"),b->onClose()).bounds(x()+w()-62,y()+8,52,20).build());
+            }
+            @Override public void extractRenderState(GuiGraphicsExtractor g,int mx,int my,float d){
+             int ax=x(),ay=y(),aw=w();
+             g.fill(0,0,width,height,0x8C080A13);box(g,ax+3,ay+5,aw,h(),0x65000000);box(g,ax,ay,aw,h(),0xF20C0E18);
+             for(int i=0;i<aw-10;i++)g.fill(ax+5+i,ay,ax+6+i,ay+2,mix(colors[theme],second[theme],i,Math.max(1,aw-11)));
+             g.text(font,"ANORA",ax+13,ay+14,colors[theme]);g.text(font,"0.3.3",ax+51,ay+14,0xFFA2A8C4);
+             super.extractRenderState(g,mx,my,d);
+             for(int i=0;i<4;i++)if(active[i])g.fill(ax+5,r(i)+2,ax+8,r(i)+rh()-4,colors[theme]);
+             if(mx>=ax+10&&mx<ax+aw-10)for(int i=0;i<5;i++)if(my>=r(i)&&my<r(i)+rh()-2)tip=i;
              int b=r(5)+4;box(g,ax+10,b,aw-20,32,0xE5121625);
-             int tip=(p>=0&&n-pa>=500)?p:(h>=0&&n-ha>=500?h:-1);
-             g.text(font,tip<0?"Anora Client":ru[tip],ax+18,b+5,second[theme]);g.text(font,tip<0?"Удерживайте для подсказки":help[tip],ax+18,b+18,tip<0?0xFFA2A8C4:0xFFF2F3FF);
+             g.text(font,tip<0?"Anora Client":ru[tip],ax+18,b+5,second[theme]);g.text(font,tip<0?"Коснитесь функции":help[tip],ax+18,b+18,0xFFF2F3FF);
             }
             @Override public boolean mouseClicked(MouseButtonEvent e,boolean d){
-             if(e.button()!=0)return false;
-             if(closeAt(e.x(),e.y())){onClose();return true;}
+             if(super.mouseClicked(e,d))return true;
              if(e.x()<x()||e.x()>x()+w()||e.y()<y()||e.y()>y()+h()){onClose();return true;}
-             p=-1;
-             if(e.x()>=x()+5&&e.x()<=x()+w()-5)for(int i=0;i<5;i++)if(e.y()>=r(i)-2&&e.y()<r(i)+rh())p=i;
-             pa=System.currentTimeMillis();return p>=0;
-            }
-            @Override public boolean mouseReleased(MouseButtonEvent e){
-             if(p>=0){
-              if(System.currentTimeMillis()-pa<500){
-               if(p==4)theme=(theme+1)%6;else active[p]=!active[p];
-               save();
-              }
-              p=-1;return true;
-             }
              return false;
             }
             @Override public boolean isPauseScreen(){return false;}
-            @Override public void onClose(){
-             save();
-             Minecraft mc=Minecraft.getInstance();
-             __CLOSE__
-             super.onClose();
-            }
+            @Override public void onClose(){save();super.onClose();}
             @Override public boolean shouldCloseOnEsc(){return true;}
            }
           }
@@ -191,10 +175,10 @@ jobs:
       - name: API
         run: |
           python3 <<'PY'
-          import subprocess,re,os
+          import subprocess
           def j(n): return subprocess.run(["javap","-public","-classpath","deps/*",n],capture_output=True,text=True).stdout
           m,f="net.minecraft.client.","net.fabricmc.fabric.api.client."
-          i={k:j(v) for k,v in {"h":f+"keymapping.v1.KeyMappingHelper","c":m+"KeyMapping$Category","r":f+"rendering.v1.hud.HudElementRegistry","id":"net.minecraft.resources.Identifier","in":m+"com.mojang.blaze3d.platform.InputConstants","mc":m+"Minecraft","g":m+"gui.Gui"}.items()}
+          i={k:j(v) for k,v in {"h":f+"keymapping.v1.KeyMappingHelper","c":m+"KeyMapping$Category","r":f+"rendering.v1.hud.HudElementRegistry","id":"net.minecraft.resources.Identifier","in":"com.mojang.blaze3d.platform.InputConstants","mc":m+"Minecraft","g":m+"gui.Gui"}.items()}
           v={}
           v["REGISTER"]="registerKeyMapping" if "registerKeyMapping(" in i["h"] else "registerKeyBinding"
           v["CATEGORY"]="KeyMapping.Category.MISC" if " MISC;" in i["c"] else "KeyMapping.Category.GAMEPLAY"
@@ -204,12 +188,9 @@ jobs:
            if k in i["in"]: v["KEY"]="InputConstants."+k; break
           if "KEY" not in v: v["KEY"]='InputConstants.getKey("key.keyboard.right.shift").getValue()'
           s="net.minecraft.client.gui.screens.Screen"
-          if "setScreen("+s+")" in i["mc"]:
-           v["OPEN"]="mc.setScreen(new M());"; v["CLOSE"]="mc.setScreen(null);"
-          elif "setScreen("+s+")" in i["g"]:
-           v["OPEN"]="mc.gui.setScreen(new M());"; v["CLOSE"]="mc.gui.setScreen(null);"
-          else:
-           v["OPEN"]="mc.setScreenAndShow(new M());"; v["CLOSE"]="mc.setScreenAndShow((net.minecraft.client.gui.screens.Screen)null);"
+          if "setScreen("+s+")" in i["mc"]: v["OPEN"]="mc.setScreen(new M());"
+          elif "setScreen("+s+")" in i["g"]: v["OPEN"]="mc.gui.setScreen(new M());"
+          else: v["OPEN"]="mc.setScreenAndShow(new M());"
           v["FREE"]="mc.getScreen()==null" if "getScreen();" in i["mc"] else "mc.mouseHandler.isMouseGrabbed()"
           src=open("src/dev/anora/AnoraClient.java").read()
           for k,val in v.items(): src=src.replace("__"+k+"__",val)
@@ -218,7 +199,7 @@ jobs:
       - name: Meta
         run: |
           cat > classes/fabric.mod.json <<'JSON'
-          {"schemaVersion":1,"id":"anora","version":"0.3.2","name":"Anora","environment":"client","entrypoints":{"client":["dev.anora.AnoraClient"]},"depends":{"fabricloader":">=0.20.1","minecraft":"26.3","java":">=25","fabric-api":">=0.166.2"}}
+          {"schemaVersion":1,"id":"anora","version":"0.3.3","name":"Anora","environment":"client","entrypoints":{"client":["dev.anora.AnoraClient"]},"depends":{"fabricloader":">=0.20.1","minecraft":"26.3","java":">=25","fabric-api":">=0.166.2"}}
           JSON
           mkdir -p classes/assets/anora/lang
           echo '{"key.anora.menu":"Anora"}' > classes/assets/anora/lang/en_us.json
@@ -226,10 +207,10 @@ jobs:
       - name: Compile
         run: |
           javac --release 25 -cp "deps/*" -d classes src/dev/anora/AnoraClient.java
-          jar --create --file output/AnoraClient-0.3.2.jar -C classes .
+          jar --create --file output/AnoraClient-0.3.3.jar -C classes .
       - name: Upload
         uses: actions/upload-artifact@v4
         with:
-          name: AnoraClient-0.3.2-Aurora
+          name: AnoraClient-0.3.3-Aurora
           path: output/*.jar
 # ANORA_END_03
