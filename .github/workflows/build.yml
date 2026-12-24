@@ -1,5 +1,5 @@
 name: Anora Client
-run-name: "Anora 0.6.1 - HUD & Visual Update #${{ github.run_number }}"
+run-name: "Anora 0.6.2 - HUD & Visual Fix #${{ github.run_number }}"
 on:
   push:
     branches: [main]
@@ -8,7 +8,7 @@ permissions:
   contents: read
 jobs:
   build:
-    name: Anora 0.6.1 - Minecraft 26.3
+    name: Anora 0.6.2 - Minecraft 26.3
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -183,7 +183,7 @@ jobs:
              box(g,ax,ay,102,78,0xC0101320);g.text(mc.font,"ARMOR",ax+8,ay+6,colors[theme]);
              String[] armor={"HELM","CHEST","LEGS","BOOTS"};
              for(int i=0;i<4;i++){
-              var item=mc.player.getInventory().getArmor(3-i);
+              var item=mc.player.getInventory().armor.get(3-i);
               int ty=ay+18+i*14;g.text(mc.font,armor[i],ax+8,ty,0xFFF2F3FF);
               if(item.isEmpty())g.text(mc.font,"NONE",ax+50,ty,0x50FFA2A8);
               else{
@@ -307,17 +307,17 @@ jobs:
       - name: Meta
         run: |
           cat > classes/fabric.mod.json <<'JSON'
-          {"schemaVersion":1,"id":"anora","version":"0.6.1","name":"Anora","environment":"client","entrypoints":{"client":["dev.anora.AnoraClient"]},"depends":{"fabricloader":">=0.20.1","minecraft":"26.3","java":">=25","fabric-api":">=0.166.2"}}
+          {"schemaVersion":1,"id":"anora","version":"0.6.2","name":"Anora","environment":"client","entrypoints":{"client":["dev.anora.AnoraClient"]},"depends":{"fabricloader":">=0.20.1","minecraft":"26.3","java":">=25","fabric-api":">=0.166.2"}}
           JSON
           echo '{"key.anora.menu":"Anora"}' > classes/assets/anora/lang/en_us.json
           echo '{"key.anora.menu":"Anora"}' > classes/assets/anora/lang/ru_ru.json
       - name: Compile
         run: |
           javac --release 25 -cp "deps/*" -d classes src/dev/anora/AnoraClient.java
-          jar --create --file output/AnoraClient-0.6.1.jar -C classes .
+          jar --create --file output/AnoraClient-0.6.2.jar -C classes .
       - name: Upload
         uses: actions/upload-artifact@v4
         with:
-          name: AnoraClient-0.6.1-Aurora
+          name: AnoraClient-0.6.2-Aurora
           path: output/*.jar
 # ANORA_END_03
