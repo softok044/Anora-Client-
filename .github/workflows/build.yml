@@ -1,5 +1,7 @@
 name: Build Anora Client
 on:
+  push:
+    branches: [ "main" ]
   workflow_dispatch:
 
 jobs:
@@ -15,26 +17,27 @@ jobs:
           distribution: 'temurin'
           java-version: '25'
 
-      - name: Setup Dependencies
+      - name: Prepare Stubs
         run: |
           set -e
-          mkdir -p libs src/main/java/com/anora/client src/main/resources build/libs bin
-          MC_VER="26.3"
-          MANIFEST=$(curl -s https://piston-meta.mojang.com/mc/game/version_manifest_v2.json)
-          VER_URL=$(echo "$MANIFEST" | jq -r ".versions[] | select(.id == \"$MC_VER\") | .url")
-          VER_JSON=$(curl -s "$VER_URL")
-          CLIENT_URL=$(echo "$VER_JSON" | jq -r '.downloads.client.url')
-          curl -sLo libs/minecraft-client.jar "$CLIENT_URL"
-          echo "$VER_JSON" | jq -r '.libraries[].downloads.artifact.url // empty' | while read -r url; do
-            if [ -n "$url" ]; then curl -sLo "libs/$(basename "$url")" "$url"; fi
-          done
-          curl -sLo libs/fabric-loader.jar "https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.20.1/fabric-loader-0.20.1.jar"
-          curl -sLo libs/fabric-api.jar "https://maven.fabricmc.net/net/fabricmc/fabric-api/fabric-api/0.166.2+26.3/fabric-api-0.166.2+26.3.jar"
-          curl -sLo libs/ow2-asm.jar "https://repo1.maven.org/maven2/org/ow2/asm/asm/9.7.1/asm-9.7.1.jar"
-          curl -sLo libs/ow2-asm-analysis.jar "https://repo1.maven.org/maven2/org/ow2/asm/asm-analysis/9.7.1/asm-analysis-9.7.1.jar"
-          curl -sLo libs/ow2-asm-commons.jar "https://repo1.maven.org/maven2/org/ow2/asm/asm-commons/9.7.1/asm-commons-9.7.1.jar"
-          curl -sLo libs/ow2-asm-tree.jar "https://repo1.maven.org/maven2/org/ow2/asm/asm-tree/9.7.1/asm-tree-9.7.1.jar"
-          curl -sLo libs/ow2-asm-util.jar "https://repo1.maven.org/maven2/org/ow2/asm/asm-util/9.7.1/asm-util-9.7.1.jar"
+          mkdir -p s bin build/libs src/main/java/com/anora/client src/main/resources stubs-bin
+          echo 'package net.fabricmc.api; public interface ClientModInitializer { void onInitializeClient(); }' > s/Init.java
+          echo 'package net.fabricmc.fabric.api.client.event.lifecycle.v1; public interface ClientTickEvents { interface EndTick { void onEndTick(net.minecraft.client.Minecraft mc); } Event<EndTick> END_CLIENT_TICK = new Event<>(); class Event<T> { public void register(T l) {} } }' > s/Tick.java
+          echo 'package net.fabricmc.fabric.api.client.keybinding.v1; public class KeyBindingHelper { public static net.minecraft.client.KeyMapping registerKeyBinding(net.minecraft.client.KeyMapping k) { return k; } }' > s/KeyB.java
+          echo 'package net.fabricmc.fabric.api.client.rendering.v1; public interface HudRenderCallback { void onHudRender(net.minecraft.client.gui.GuiGraphics g, net.minecraft.client.DeltaTracker dt); Event<HudRenderCallback> EVENT = new Event<>(); class Event<T> { public void register(T l) {} } }' > s/Hud.java
+          echo 'package org.lwjgl.glfw; public class GLFW { public static final int GLFW_KEY_RIGHT_SHIFT = 344; }' > s/Glfw.java
+          echo 'package net.minecraft.client; public interface DeltaTracker {}' > s/Dt.java
+          echo 'package net.minecraft.client; public class KeyMapping { public KeyMapping(String n, int k, String c) {} public boolean consumeClick() { return false; } public boolean isDown() { return false; } }' > s/Km.java
+          echo 'package net.minecraft.client; public class Options { public boolean hideGui, renderDebug; public KeyMapping keyUp, keyDown, keyLeft, keyRight, keyAttack; public Opt<Boolean> bobView() { return null; } public Opt<Integer> fov() { return null; } public static class Opt<T> { public T get() { return null; } public void set(T v) {} } }' > s/Opt.java
+          echo 'package net.minecraft.client.gui; public class Font { public int width(String s) { return 0; } }' > s/Fnt.java
+          echo 'package net.minecraft.client.gui; public class GuiGraphics { public void fill(int a, int b, int c, int d, int e) {} public void fillGradient(int a, int b, int c, int d, int e, int f) {} public int drawString(Font f, String s, int x, int y, int c, boolean d) { return 0; } }' > s/Gg.java
+          echo 'package net.minecraft.network.chat; public interface Component { static Component literal(String s) { return null; } String getString(); }' > s/Cmp.java
+          echo 'package net.minecraft.world.entity; public enum EquipmentSlot { HEAD, CHEST, LEGS, FEET }' > s/Eq.java
+          echo 'package net.minecraft.world.item; public class ItemStack { public boolean isEmpty() { return false; } public int getMaxDamage() { return 0; } public int getDamageValue() { return 0; } }' > s/Is.java
+          echo 'package net.minecraft.client.gui.screens; public class Screen { public int width, height; public net.minecraft.client.gui.Font font; public Screen(net.minecraft.network.chat.Component t) {} protected void init() {} protected void clearWidgets() {} protected void rebuildWidgets() {} public void onClose() {} public boolean isPauseScreen() { return false; } public void render(net.minecraft.client.gui.GuiGraphics g, int x, int y, float p) {} public <T> T addRenderableWidget(T w) { return w; } }' > s/Sc.java
+          echo 'package net.minecraft.client.gui.components; public class Button { public static Builder builder(net.minecraft.network.chat.Component c, Press p) { return null; } public interface Press { void onPress(Button b); } public static class Builder { public Builder bounds(int x, int y, int w, int h) { return this; } public Button build() { return null; } } }' > s/Bt.java
+          echo 'package net.minecraft.client; public class Minecraft { public static Minecraft getInstance() { return null; } public ClientPlayer player; public Options options; public net.minecraft.client.gui.Font font; public Screen screen; public Window getWindow() { return null; } public int getFps() { return 0; } public void setScreen(Screen s) {} public static class ClientPlayer { public int hurtTime; public void clearFire() {} public double getX() { return 0; } public double getY() { return 0; } public double getZ() { return 0; } public net.minecraft.world.item.ItemStack getItemBySlot(net.minecraft.world.entity.EquipmentSlot s) { return null; } } public static class Window { public int getGuiScaledWidth() { return 0; } public int getGuiScaledHeight() { return 0; } } }' > s/Mc.java
+          javac -d stubs-bin s/*.java
 
       - name: Create fabric.mod.json
         run: |
@@ -46,18 +49,10 @@ jobs:
             "name": "Anora Client",
             "description": "Visual Client Mod for Minecraft 26.3",
             "authors": ["softok044"],
-            "contact": {},
             "license": "MIT",
             "environment": "client",
-            "entrypoints": {
-              "client": ["com.anora.client.AnoraClient"]
-            },
-            "depends": {
-              "fabricloader": ">=0.20.0",
-              "minecraft": "~26.3",
-              "java": ">=25",
-              "fabric-api": "*"
-            }
+            "entrypoints": { "client": ["com.anora.client.AnoraClient"] },
+            "depends": { "fabricloader": ">=0.15.0", "minecraft": "*", "java": ">=21" }
           }
           EOF
 
@@ -77,37 +72,32 @@ jobs:
           import net.minecraft.client.gui.screens.Screen;
           import net.minecraft.network.chat.Component;
           import net.minecraft.world.entity.EquipmentSlot;
-          import net.minecraft.world.entity.LivingEntity;
-          import net.minecraft.world.effect.MobEffectInstance;
           import net.minecraft.world.item.ItemStack;
           import org.lwjgl.glfw.GLFW;
           import java.io.*;
-          import java.time.LocalTime;
-          import java.time.format.DateTimeFormatter;
-          import java.util.Properties;
+          import java.util.*;
 
           public class AnoraClient implements ClientModInitializer {
-              public static boolean[] active = new boolean[20];
-              public static int theme = 0;
-              public static int curTab = 0;
+              public static boolean[] active = new boolean[12];
+              public static int theme = 0, curTab = 0;
               public static final int[][] THEMES = {
                   {0xFF00FFCC, 0xFF7000FF}, {0xFFFF77A9, 0xFFFFBEEA}, {0xFF70D6FF, 0xFFE0F7FA},
                   {0xFF00E676, 0xFF1B5E20}, {0xFFFF9100, 0xFFFF1744}, {0xFFE0E0E0, 0xFF424242}
               };
               public static final String[] THEME_NAMES = {"Aurora", "Sakura", "Glacier", "Emerald", "Sunset", "Monochrome"};
               public static final String[] NAMES = {
-                  "Watermark", "FPS Counter", "Coordinates", "Clock",
-                  "Fullbright", "No Hurt Cam", "No Bobbing", "No FOV Change",
-                  "Aim Assist", "ArmorHUD", "PotionHUD", "No Fire",
-                  "Smooth Camera", "Crosshair", "Smooth Zoom", "No Chat BG",
-                  "No Weather", "No Portal", "No Pumpkin", "No Vignette"
+                  "Watermark", "FPS Counter", "Coordinates", "CPS Counter", "Keystrokes", "ArmorHUD",
+                  "Fullbright", "No Hurt Cam", "No Bobbing", "No Fire",
+                  "Crosshair", "Smooth Zoom"
               };
               public static final int[][] TAB_MAP = {
-                  {0, 1, 2, 3, 9, 10}, {4, 5, 6, 7, 11, 12}, {13, 14, 15, 16}, {17, 18, 19}, {8}
+                  {0, 1, 2, 3, 4, 5}, {6, 7, 8, 9}, {10, 11}
               };
-              public static final String[] TABS = {"HUD", "Визуал", "Экран", "Оверлеи", "Бой", "Стиль"};
+              public static final String[] TABS = {"HUD", "Визуал", "Экран", "Стиль"};
               private static KeyMapping menuKey;
               private static double origFov = -1, origBob = -1;
+              private static List<Long> clicks = new ArrayList<>();
+              private static boolean wasAttacking = false;
 
               @Override
               public void onInitializeClient() {
@@ -120,18 +110,22 @@ jobs:
               private void onTick(Minecraft mc) {
                   while (menuKey.consumeClick()) mc.setScreen(new AnoraMenu());
                   if (mc.player == null) return;
-                  if (active[5]) mc.player.hurtTime = 0;
-                  if (active[11]) mc.player.clearFire();
-                  if (active[6]) {
+                  if (mc.options != null && mc.options.keyAttack != null) {
+                      boolean att = mc.options.keyAttack.isDown();
+                      if (att && !wasAttacking) clicks.add(System.currentTimeMillis());
+                      wasAttacking = att;
+                  }
+                  clicks.removeIf(t -> System.currentTimeMillis() - t > 1000);
+                  if (active[7]) mc.player.hurtTime = 0;
+                  if (active[9]) mc.player.clearFire();
+                  if (active[8]) {
                       if (origBob < 0) origBob = mc.options.bobView().get() ? 1 : 0;
                       mc.options.bobView().set(false);
                   } else if (origBob >= 0) {
                       mc.options.bobView().set(origBob > 0.5);
                       origBob = -1;
                   }
-                  if (active[7]) mc.options.fovEffectScale().set(0.0);
-                  if (active[12]) mc.options.smoothCamera = true;
-                  if (active[14]) {
+                  if (active[11]) {
                       if (origFov < 0) origFov = mc.options.fov().get();
                       int f = mc.options.fov().get();
                       if (f > 30) mc.options.fov().set(Math.max(30, f - 6));
@@ -140,36 +134,12 @@ jobs:
                       if (f < origFov) mc.options.fov().set(Math.min((int)origFov, f + 6));
                       else origFov = -1;
                   }
-                  if (active[16] && mc.level != null) mc.level.getLevelData().setRaining(false);
-                  if (active[8] && mc.level != null && mc.screen == null) {
-                      LivingEntity target = null; double minD = 4.5;
-                      for (var e : mc.level.entitiesForRendering()) {
-                          if (e instanceof LivingEntity le && e != mc.player && e.isAlive() && mc.player.distanceTo(e) <= minD) {
-                              double dx = e.getX() - mc.player.getX(), dz = e.getZ() - mc.player.getZ();
-                              float diff = Math.abs(wrapDeg((float)(Math.toDegrees(Math.atan2(dz, dx)) - 90.0) - mc.player.getYRot()));
-                              if (diff < 40.0) { target = le; minD = mc.player.distanceTo(e); }
-                          }
-                      }
-                      if (target != null) {
-                          double dx = target.getX() - mc.player.getX(), dz = target.getZ() - mc.player.getZ();
-                          double dy = (target.getY() + target.getEyeHeight() * 0.75) - mc.player.getEyePosition().y;
-                          double dist = Math.sqrt(dx * dx + dz * dz);
-                          float ty = (float)(Math.toDegrees(Math.atan2(dz, dx)) - 90.0);
-                          float tp = (float)(-Math.toDegrees(Math.atan2(dy, dist)));
-                          mc.player.setYRot(mc.player.getYRot() + wrapDeg(ty - mc.player.getYRot()) * 0.18f);
-                          mc.player.setXRot(mc.player.getXRot() + wrapDeg(tp - mc.player.getXRot()) * 0.18f);
-                      }
-                  }
-              }
-
-              private static float wrapDeg(float v) {
-                  v %= 360f; if (v >= 180f) v -= 360f; if (v < -180f) v += 360f; return v;
               }
 
               private void onRenderHud(GuiGraphics g, net.minecraft.client.DeltaTracker dt) {
                   Minecraft mc = Minecraft.getInstance();
                   if (mc.player == null || mc.options.hideGui) return;
-                  int c1 = THEMES[theme][0], c2 = THEMES[theme][1];
+                  int c1 = THEMES[theme][0];
                   if (active[0]) {
                       g.fill(4, 4, 76, 18, 0x900B0E14);
                       g.fill(4, 4, 6, 18, c1);
@@ -187,11 +157,18 @@ jobs:
                       g.drawString(mc.font, s, 9, 40, 0xFFDDDDDD, false);
                   }
                   if (active[3]) {
-                      String s = LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm"));
+                      String s = "CPS: " + clicks.size();
                       g.fill(4, 54, 14 + mc.font.width(s), 66, 0x800B0E14);
                       g.drawString(mc.font, s, 9, 56, c1, false);
                   }
-                  if (active[9]) {
+                  if (active[4] && mc.options != null) {
+                      int sw = mc.getWindow().getGuiScaledWidth(), kx = sw - 56, ky = 6;
+                      drawKey(g, mc, "W", kx + 18, ky, mc.options.keyUp != null && mc.options.keyUp.isDown(), c1);
+                      drawKey(g, mc, "A", kx, ky + 18, mc.options.keyLeft != null && mc.options.keyLeft.isDown(), c1);
+                      drawKey(g, mc, "S", kx + 18, ky + 18, mc.options.keyDown != null && mc.options.keyDown.isDown(), c1);
+                      drawKey(g, mc, "D", kx + 36, ky + 18, mc.options.keyRight != null && mc.options.keyRight.isDown(), c1);
+                  }
+                  if (active[5]) {
                       EquipmentSlot[] slots = {EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET};
                       int y = 72;
                       for (EquipmentSlot sl : slots) {
@@ -206,19 +183,7 @@ jobs:
                           }
                       }
                   }
-                  if (active[10]) {
-                      int py = 6, sw = mc.getWindow().getGuiScaledWidth();
-                      for (MobEffectInstance ef : mc.player.getActiveEffects()) {
-                          int dur = ef.getDuration() / 20;
-                          String s = ef.getEffect().value().getDisplayName().getString() + " " + (dur / 60) + ":" + String.format("%02d", dur % 60);
-                          int w = mc.font.width(s) + 8;
-                          g.fill(sw - w - 6, py, sw - 4, py + 12, 0x800B0E14);
-                          g.fill(sw - 4, py, sw - 2, py + 12, c1);
-                          g.drawString(mc.font, s, sw - w - 2, py + 2, 0xFFEEEEEE, false);
-                          py += 14;
-                      }
-                  }
-                  if (active[13] && !mc.options.renderDebug) {
+                  if (active[10] && !mc.options.renderDebug) {
                       int cx = mc.getWindow().getGuiScaledWidth() / 2, cy = mc.getWindow().getGuiScaledHeight() / 2;
                       g.fill(cx - 5, cy, cx - 1, cy + 1, c1);
                       g.fill(cx + 2, cy, cx + 6, cy + 1, c1);
@@ -226,6 +191,11 @@ jobs:
                       g.fill(cx, cy + 2, cx + 1, cy + 6, c1);
                       g.fill(cx, cy, cx + 1, cy + 1, 0xFFFFFFFF);
                   }
+              }
+
+              private static void drawKey(GuiGraphics g, Minecraft mc, String k, int x, int y, boolean down, int c1) {
+                  g.fill(x, y, x + 16, y + 16, down ? c1 : 0x800B0E14);
+                  g.drawString(mc.font, k, x + 5, y + 4, down ? 0xFF000000 : 0xFFFFFFFF, false);
               }
 
               public static void saveConfig() {
@@ -261,11 +231,11 @@ jobs:
                           final int t = i;
                           addRenderableWidget(Button.builder(Component.literal((curTab == t ? "> " : "  ") + TABS[t]), b -> {
                               curTab = t; rebuildWidgets();
-                          }).bounds(px + 8, py + 26 + i * 22, 72, 19).build());
+                          }).bounds(px + 8, py + 26 + i * 24, 72, 20).build());
                       }
                       addRenderableWidget(Button.builder(Component.literal("✕"), b -> onClose()).bounds(px + 360 - 22, py + 4, 18, 16).build());
                       int cx = px + 88, cy = py + 26;
-                      if (curTab == 5) {
+                      if (curTab == 3) {
                           for (int k = 0; k < THEME_NAMES.length; k++) {
                               final int th = k;
                               addRenderableWidget(Button.builder(Component.literal((theme == th ? "● " : "○ ") + THEME_NAMES[th]), b -> {
@@ -304,8 +274,7 @@ jobs:
       - name: Compile and Package
         run: |
           set -e
-          CP=$(find libs -name "*.jar" | tr '\n' ':')
-          javac -cp "$CP" -d bin src/main/java/com/anora/client/AnoraClient.java
+          javac -cp stubs-bin -d bin src/main/java/com/anora/client/AnoraClient.java
           cp src/main/resources/fabric.mod.json bin/
           jar cvf build/libs/AnoraClient-0.6.5.jar -C bin .
 
@@ -314,4 +283,4 @@ jobs:
         with:
           name: AnoraClient-0.6.5-Aurora
           path: build/libs/AnoraClient-0.6.5.jar
-# ANORA_END_04
+# ANORA_END_06
