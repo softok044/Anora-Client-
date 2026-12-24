@@ -1,5 +1,5 @@
 name: Anora Client
-run-name: "Anora 0.6 - Combat #${{ github.run_number }}"
+run-name: "Anora 0.6.1 - HUD & Visual Update #${{ github.run_number }}"
 on:
   push:
     branches: [main]
@@ -8,7 +8,7 @@ permissions:
   contents: read
 jobs:
   build:
-    name: Anora 0.6 - Minecraft 26.3
+    name: Anora 0.6.1 - Minecraft 26.3
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -73,9 +73,12 @@ jobs:
           import net.minecraft.world.effect.MobEffectInstance;
           import com.mojang.blaze3d.platform.InputConstants;
           public final class AnoraClient implements ClientModInitializer {
-           static final String[] names={"Watermark","FPS Counter","Coordinates","Clock","Fullbright","No Hurt Cam","No Bobbing","No FOV Change","Aim Assist"},desc={"Название клиента","Кадры в секунду","Твои X Y Z","Текущее время","Видно в темноте","Без тряски урона","Без качания","FOV не скачет","Легитный ассист"},tabs={"HUD","Визуал","Бой","Стиль"},themes={"Aurora","Sakura","Glacier","Emerald","Sunset","Monochrome"};
+           static final String[] names={"Watermark","FPS Counter","Coordinates","Clock","Fullbright","No Hurt Cam","No Bobbing","No FOV Change","Aim Assist","ArmorHUD","PotionHUD","No Fire"};
+           static final String[] desc={"Название клиента","Кадры в секунду","Твои X Y Z","Текущее время","Видно в темноте","Без тряски урона","Без качания","FOV не скачет","Легитный ассист","Прочность брони","Эффекты зелий","Экран без огня"};
+           static final String[] tabs={"HUD","Визуал","Бой","Стиль"},themes={"Aurora","Sakura","Glacier","Emerald","Sunset","Monochrome"};
+           static final int[][] tabMap={{0,1,2,3,9,10},{4,5,6,7,11},{8}};
            static final int[] colors={0xFF9985FF,0xFFFF91BF,0xFF68CFFF,0xFF54E8AD,0xFFFF9860,0xFFE4E4E4},second={0xFF54E8D0,0xFFFFCEDF,0xFFA3F4FF,0xFF99FFD2,0xFFFFD269,0xFFA3A3A3};
-           static boolean[] active={true,true,false,false,false,false,false,false,false};
+           static boolean[] active={true,true,false,false,false,false,false,false,false,false,false,false};
            static int theme=0,tab=0;
            static double tilt=1,fov=1,gamma=0.5;
            static boolean bob=true;
@@ -85,7 +88,7 @@ jobs:
             try{
              Files.createDirectories(file.getParent());
              Properties p=new Properties();
-             for(int i=0;i<9;i++)p.setProperty(names[i],""+active[i]);
+             for(int i=0;i<12;i++)p.setProperty(names[i],""+active[i]);
              p.setProperty("theme",""+theme);
              p.setProperty("tilt",""+tilt);p.setProperty("fov",""+fov);p.setProperty("bob",""+bob);p.setProperty("gamma",""+gamma);
              try(var o=Files.newOutputStream(file)){p.store(o,"Anora");}
@@ -95,7 +98,7 @@ jobs:
             if(!Files.exists(file)){save();return;}
             try(var i=Files.newInputStream(file)){
              Properties p=new Properties();p.load(i);
-             for(int j=0;j<9;j++)active[j]=Boolean.parseBoolean(p.getProperty(names[j],""+active[j]));
+             for(int j=0;j<12;j++)active[j]=Boolean.parseBoolean(p.getProperty(names[j],""+active[j]));
              theme=Math.floorMod(Integer.parseInt(p.getProperty("theme","0")),6);
              tilt=Double.parseDouble(p.getProperty("tilt","1"));fov=Double.parseDouble(p.getProperty("fov","1"));bob=Boolean.parseBoolean(p.getProperty("bob","true"));gamma=Double.parseDouble(p.getProperty("gamma","0.5"));
             }catch(Exception e){}
@@ -108,39 +111,34 @@ jobs:
             if(i==6){if(active[i])bob=o.bobView().get();else o.bobView().set(bob);}
             if(i==7){if(active[i])fov=o.fovEffectScale().get();else o.fovEffectScale().set(fov);}
            }
-           static void aimAssist(Minecraft mc) {
-            if (mc.player == null || mc.level == null) return;
-            net.minecraft.world.entity.Entity target = null;
-            double closest = 4.5;
-            double fovThreshold = 40.0;
-            for (net.minecraft.world.entity.Entity e : mc.level.entitiesForRendering()) {
-             if (e == mc.player || !(e instanceof net.minecraft.world.entity.LivingEntity)) continue;
-             if (!e.isAlive() || e.isInvisible()) continue;
-             double dx = e.getX() - mc.player.getX();
-             double dy = (e.getY() + e.getEyeHeight()) - (mc.player.getY() + mc.player.getEyeHeight());
-             double dz = e.getZ() - mc.player.getZ();
-             double d = Math.sqrt(dx * dx + dz * dz);
-             float ty = (float) (Math.toDegrees(Math.atan2(dz, dx)) - 90.0);
-             float dyaw = wrap(ty - mc.player.getYRot());
-             if (Math.abs(dyaw) < fovThreshold && d < closest) { target = e; closest = d; }
+           static void setFireTicks(net.minecraft.world.entity.Entity e,int ticks){
+            try{e.getClass().getMethod("setRemainingFireTicks",int.class).invoke(e,ticks);
+            }catch(Exception ex1){try{e.getClass().getMethod("setFireTicks",int.class).invoke(e,ticks);}catch(Exception ex2){}}
+           }
+           static void aimAssist(Minecraft mc){
+            if(mc.player==null||mc.level==null)return;
+            net.minecraft.world.entity.Entity target=null;
+            double closest=4.5,fovThreshold=40.0;
+            for(net.minecraft.world.entity.Entity e:mc.level.entitiesForRendering()){
+             if(e==mc.player||!(e instanceof net.minecraft.world.entity.LivingEntity))continue;
+             if(!e.isAlive()||e.isInvisible())continue;
+             double dx=e.getX()-mc.player.getX(),dy=(e.getY()+e.getEyeHeight())-(mc.player.getY()+mc.player.getEyeHeight()),dz=e.getZ()-mc.player.getZ();
+             double d=Math.sqrt(dx*dx+dz*dz);
+             float ty=(float)(Math.toDegrees(Math.atan2(dz,dx))-90.0),dyaw=wrap(ty-mc.player.getYRot());
+             if(Math.abs(dyaw)<fovThreshold&&d<closest){target=e;closest=d;}
             }
-            if (target != null) {
-             double dx = target.getX() - mc.player.getX();
-             double dy = (target.getY() + target.getEyeHeight()) - (mc.player.getY() + mc.player.getEyeHeight());
-             double dz = target.getZ() - mc.player.getZ();
-             double d = Math.sqrt(dx * dx + dz * dz);
-             float ty = (float) (Math.toDegrees(Math.atan2(dz, dx)) - 90.0);
-             float tp = (float) -Math.toDegrees(Math.atan2(dy, d));
-             float dyaw = wrap(ty - mc.player.getYRot());
-             float dp = tp - mc.player.getXRot();
-             mc.player.setYRot(mc.player.getYRot() + dyaw * 0.12f);
-             mc.player.setXRot(mc.player.getXRot() + dp * 0.12f);
+            if(target!=null){
+             double dx=target.getX()-mc.player.getX(),dy=(target.getY()+target.getEyeHeight())-(mc.player.getY()+mc.player.getEyeHeight()),dz=target.getZ()-mc.player.getZ();
+             double d=Math.sqrt(dx*dx+dz*dz);
+             float ty=(float)(Math.toDegrees(Math.atan2(dz,dx))-90.0),tp=(float)-Math.toDegrees(Math.atan2(dy,d));
+             float dyaw=wrap(ty-mc.player.getYRot()),dp=tp-mc.player.getXRot();
+             mc.player.setYRot(mc.player.getYRot()+dyaw*0.12f);mc.player.setXRot(mc.player.getXRot()+dp*0.12f);
             }
            }
-           static float wrap(float a) {
-            float v = a % 360f;
-            if (v >= 180f) v -= 360f;
-            if (v < -180f) v += 360f;
+           static float wrap(float a){
+            float v=a%360f;
+            if(v>=180f)v-=360f;
+            if(v<-180f)v+=360f;
             return v;
            }
            static void tick(Minecraft mc){
@@ -153,6 +151,7 @@ jobs:
              if(e==null)mc.player.addEffect(new MobEffectInstance(MobEffects.NIGHT_VISION,-1,0,false,false,false));
             }else if(e!=null&&e.isInfiniteDuration()&&!e.isVisible())mc.player.removeEffect(MobEffects.NIGHT_VISION);
             if(active[8])aimAssist(mc);
+            if(active[11])setFireTicks(mc.player,0);
            }
            static void box(GuiGraphicsExtractor g,int x,int y,int w,int h,int c){
             int r=Math.max(0,Math.min(6,Math.min(w,h)/2));
@@ -179,6 +178,42 @@ jobs:
              String t="XYZ  "+(int)mc.player.getX()+"  "+(int)mc.player.getY()+"  "+(int)mc.player.getZ();
              box(g,7,y,mc.font.width(t)+16,20,0xC0101320);g.text(mc.font,t,15,y+6,second[theme]);
             }
+            if(active[9]){
+             int ax=mc.getWindow().getGuiScaledWidth()-110,ay=mc.getWindow().getGuiScaledHeight()-95;
+             box(g,ax,ay,102,78,0xC0101320);g.text(mc.font,"ARMOR",ax+8,ay+6,colors[theme]);
+             String[] armor={"HELM","CHEST","LEGS","BOOTS"};
+             for(int i=0;i<4;i++){
+              var item=mc.player.getInventory().getArmor(3-i);
+              int ty=ay+18+i*14;g.text(mc.font,armor[i],ax+8,ty,0xFFF2F3FF);
+              if(item.isEmpty())g.text(mc.font,"NONE",ax+50,ty,0x50FFA2A8);
+              else{
+               int max=item.getMaxDamage(),curr=max-item.getDamageValue(),pct=max==0?100:(curr*100/max);
+               int col=pct>50?0xFF54E8AD:(pct>20?0xFFFF9860:0xFFFF4B4B);
+               box(g,ax+46,ty+2,32,4,0x30FFFFFF);g.fill(ax+46,ty+2,ax+46+(32*pct/100),ty+6,col);
+               g.text(mc.font,pct+"%",ax+82,ty-1,col);
+              }
+             }
+            }
+            if(active[10]){
+             var effects=mc.player.getActiveEffects();
+             if(!effects.isEmpty()){
+              int ax=mc.getWindow().getGuiScaledWidth()-110,py=10;
+              for(var fx:effects){
+               box(g,ax,py,102,22,0xC0101320);
+               String name="Potion";
+               try{
+                name=Component.translatable(fx.getEffect().value().getDescriptionId()).getString();
+                if(name.length()>8)name=name.substring(0,7)+"..";
+               }catch(Exception ex){}
+               int ticks=fx.getDuration(),secs=ticks/20,mins=secs/60;secs%=60;
+               String time=(ticks<0||ticks>100000)?"**:**":String.format("%02d:%02d",mins,secs);
+               int col=colors[theme];
+               try{col=fx.getEffect().value().getColor()|0xFF000000;}catch(Exception ex){}
+               g.fill(ax+4,py+4,ax+6,py+18,col);g.text(mc.font,name+(fx.getAmplifier()>0?" "+(fx.getAmplifier()+1):""),ax+10,py+3,0xFFF2F3FF);g.text(mc.font,time,ax+10,py+11,0xFFA2A8C4);
+               py+=25;
+              }
+             }
+            }
            }
            public void onInitializeClient(){
             load();menu=new KeyMapping("key.anora.menu",__KEY__,__CATEGORY__);
@@ -197,8 +232,7 @@ jobs:
             int cy(int i){return y()+32+(i/2)*(ch()+4);}
             int count(){
              if(tab==3)return 6;
-             if(tab==2)return 1;
-             return 4;
+             return tabMap[tab].length;
             }
             void hit(int bx,int by,int bw,int bh,Runnable r){
              addWidget(Button.builder(Component.literal("Anora"),b->r.run()).bounds(bx,by,bw,bh).build());
@@ -207,7 +241,7 @@ jobs:
              for(int i=0;i<4;i++){final int k=i;hit(x()+8,y()+36+i*28,74,24,()->{tab=k;rebuildWidgets();});}
              for(int i=0;i<count();i++){
               final int k=i;
-              hit(cx(i),cy(i),cw(),ch(),()->{if(tab==3)theme=k;else toggle(tab*4+k);save();});
+              hit(cx(i),cy(i),cw(),ch(),()->{if(tab==3)theme=k;else toggle(tabMap[tab][k]);save();});
              }
              hit(x()+w()-28,y()+6,22,20,()->onClose());
             }
@@ -224,7 +258,7 @@ jobs:
              g.text(font,tab==0?"Элементы HUD":(tab==1?"Визуал":(tab==2?"Боевые функции":"Цветовая тема")),ax+94,ay+12,0xFFF2F3FF);
              box(g,ax+w()-28,ay+6,22,20,0x30FFFFFF);g.text(font,"X",ax+w()-20,ay+12,0xFFFFFFFF);
              for(int i=0;i<count();i++){
-              int px=cx(i),py=cy(i),n=tab==3?i:tab*4+i;
+              int px=cx(i),py=cy(i),n=tab==3?i:tabMap[tab][i];
               boolean on=tab==3?theme==i:active[n];
               if(on)box(g,px-1,py-1,cw()+2,ch()+2,c);
               box(g,px,py,cw(),ch(),on?0xF0262B40:0xF01D2130);
@@ -273,17 +307,17 @@ jobs:
       - name: Meta
         run: |
           cat > classes/fabric.mod.json <<'JSON'
-          {"schemaVersion":1,"id":"anora","version":"0.6.0","name":"Anora","environment":"client","entrypoints":{"client":["dev.anora.AnoraClient"]},"depends":{"fabricloader":">=0.20.1","minecraft":"26.3","java":">=25","fabric-api":">=0.166.2"}}
+          {"schemaVersion":1,"id":"anora","version":"0.6.1","name":"Anora","environment":"client","entrypoints":{"client":["dev.anora.AnoraClient"]},"depends":{"fabricloader":">=0.20.1","minecraft":"26.3","java":">=25","fabric-api":">=0.166.2"}}
           JSON
           echo '{"key.anora.menu":"Anora"}' > classes/assets/anora/lang/en_us.json
           echo '{"key.anora.menu":"Anora"}' > classes/assets/anora/lang/ru_ru.json
       - name: Compile
         run: |
           javac --release 25 -cp "deps/*" -d classes src/dev/anora/AnoraClient.java
-          jar --create --file output/AnoraClient-0.6.jar -C classes .
+          jar --create --file output/AnoraClient-0.6.1.jar -C classes .
       - name: Upload
         uses: actions/upload-artifact@v4
         with:
-          name: AnoraClient-0.6-Aurora
+          name: AnoraClient-0.6.1-Aurora
           path: output/*.jar
 # ANORA_END_03
