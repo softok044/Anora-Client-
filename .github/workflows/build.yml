@@ -1,5 +1,5 @@
 name: Anora Client
-run-name: "Anora 0.6.3 - Armor Fix #${{ github.run_number }}"
+run-name: "Anora 0.6.4 - Smooth Camera #${{ github.run_number }}"
 on:
   push:
     branches: [main]
@@ -8,7 +8,7 @@ permissions:
   contents: read
 jobs:
   build:
-    name: Anora 0.6.3 - Minecraft 26.3
+    name: Anora 0.6.4 - Minecraft 26.3
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -74,13 +74,13 @@ jobs:
           import net.minecraft.world.entity.EquipmentSlot;
           import com.mojang.blaze3d.platform.InputConstants;
           public final class AnoraClient implements ClientModInitializer {
-           static final String[] names={"Watermark","FPS Counter","Coordinates","Clock","Fullbright","No Hurt Cam","No Bobbing","No FOV Change","Aim Assist","ArmorHUD","PotionHUD","No Fire"};
-           static final String[] desc={"Название клиента","Кадры в секунду","Твои X Y Z","Текущее время","Видно в темноте","Без тряски урона","Без качания","FOV не скачет","Легитный ассист","Прочность брони","Эффекты зелий","Экран без огня"};
+           static final String[] names={"Watermark","FPS Counter","Coordinates","Clock","Fullbright","No Hurt Cam","No Bobbing","No FOV Change","Aim Assist","ArmorHUD","PotionHUD","No Fire","Smooth Camera"};
+           static final String[] desc={"Название клиента","Кадры в секунду","Твои X Y Z","Текущее время","Видно в темноте","Без тряски урона","Без качания","FOV не скачет","Легитный ассист","Прочность брони","Эффекты зелий","Экран без огня","Плавная камера"};
            static final String[] tabs={"HUD","Визуал","Бой","Стиль"},themes={"Aurora","Sakura","Glacier","Emerald","Sunset","Monochrome"};
-           static final int[][] tabMap={{0,1,2,3,9,10},{4,5,6,7,11},{8}};
+           static final int[][] tabMap={{0,1,2,3,9,10},{4,5,6,7,11,12},{8}};
            static final int[] colors={0xFF9985FF,0xFFFF91BF,0xFF68CFFF,0xFF54E8AD,0xFFFF9860,0xFFE4E4E4},second={0xFF54E8D0,0xFFFFCEDF,0xFFA3F4FF,0xFF99FFD2,0xFFFFD269,0xFFA3A3A3};
            static final EquipmentSlot[] SLOTS={EquipmentSlot.HEAD,EquipmentSlot.CHEST,EquipmentSlot.LEGS,EquipmentSlot.FEET};
-           static boolean[] active={true,true,false,false,false,false,false,false,false,false,false,false};
+           static boolean[] active={true,true,false,false,false,false,false,false,false,false,false,false,false};
            static int theme=0,tab=0;
            static double tilt=1,fov=1,gamma=0.5;
            static boolean bob=true;
@@ -90,7 +90,7 @@ jobs:
             try{
              Files.createDirectories(file.getParent());
              Properties p=new Properties();
-             for(int i=0;i<12;i++)p.setProperty(names[i],""+active[i]);
+             for(int i=0;i<13;i++)p.setProperty(names[i],""+active[i]);
              p.setProperty("theme",""+theme);
              p.setProperty("tilt",""+tilt);p.setProperty("fov",""+fov);p.setProperty("bob",""+bob);p.setProperty("gamma",""+gamma);
              try(var o=Files.newOutputStream(file)){p.store(o,"Anora");}
@@ -100,7 +100,7 @@ jobs:
             if(!Files.exists(file)){save();return;}
             try(var i=Files.newInputStream(file)){
              Properties p=new Properties();p.load(i);
-             for(int j=0;j<12;j++)active[j]=Boolean.parseBoolean(p.getProperty(names[j],""+active[j]));
+             for(int j=0;j<13;j++)active[j]=Boolean.parseBoolean(p.getProperty(names[j],""+active[j]));
              theme=Math.floorMod(Integer.parseInt(p.getProperty("theme","0")),6);
              tilt=Double.parseDouble(p.getProperty("tilt","1"));fov=Double.parseDouble(p.getProperty("fov","1"));bob=Boolean.parseBoolean(p.getProperty("bob","true"));gamma=Double.parseDouble(p.getProperty("gamma","0.5"));
             }catch(Exception e){}
@@ -154,6 +154,7 @@ jobs:
             }else if(e!=null&&e.isInfiniteDuration()&&!e.isVisible())mc.player.removeEffect(MobEffects.NIGHT_VISION);
             if(active[8])aimAssist(mc);
             if(active[11])setFireTicks(mc.player,0);
+            __SMOOTH__
            }
            static void box(GuiGraphicsExtractor g,int x,int y,int w,int h,int c){
             int r=Math.max(0,Math.min(6,Math.min(w,h)/2));
@@ -288,7 +289,7 @@ jobs:
           import subprocess
           def j(n): return subprocess.run(["javap","-public","-classpath","deps/*",n],capture_output=True,text=True).stdout
           m,f="net.minecraft.client.","net.fabricmc.fabric.api.client."
-          i={k:j(v) for k,v in {"h":f+"keymapping.v1.KeyMappingHelper","c":m+"KeyMapping$Category","r":f+"rendering.v1.hud.HudElementRegistry","id":"net.minecraft.resources.Identifier","in":"com.mojang.blaze3d.platform.InputConstants","mc":m+"Minecraft","g":m+"gui.Gui"}.items()}
+          i={k:j(v) for k,v in {"h":f+"keymapping.v1.KeyMappingHelper","c":m+"KeyMapping$Category","r":f+"rendering.v1.hud.HudElementRegistry","id":"net.minecraft.resources.Identifier","in":"com.mojang.blaze3d.platform.InputConstants","mc":m+"Minecraft","g":m+"gui.Gui","o":m+"Options"}.items()}
           v={}
           v["REGISTER"]="registerKeyMapping" if "registerKeyMapping(" in i["h"] else "registerKeyBinding"
           v["CATEGORY"]="KeyMapping.Category.MISC" if " MISC;" in i["c"] else "KeyMapping.Category.GAMEPLAY"
@@ -302,6 +303,15 @@ jobs:
           elif "setScreen("+s+")" in i["g"]: v["OPEN"]="mc.gui.setScreen(new M());"
           else: v["OPEN"]="mc.setScreenAndShow(new M());"
           v["FREE"]="mc.getScreen()==null" if "getScreen();" in i["mc"] else "mc.mouseHandler.isMouseGrabbed()"
+          opt = i["o"]
+          if "boolean smoothCamera;" in opt:
+           v["SMOOTH"]="if(mc.options.smoothCamera!=active[12])mc.options.smoothCamera=active[12];"
+          elif "smoothCamera();" in opt:
+           v["SMOOTH"]="if(mc.options.smoothCamera().get()!=active[12])mc.options.smoothCamera().set(active[12]);"
+          elif "smoothCamera;" in opt:
+           v["SMOOTH"]="if(mc.options.smoothCamera.get()!=active[12])mc.options.smoothCamera.set(active[12]);"
+          else:
+           v["SMOOTH"]=""
           src=open("src/dev/anora/AnoraClient.java").read()
           for k,val in v.items(): src=src.replace("__"+k+"__",val)
           open("src/dev/anora/AnoraClient.java","w").write(src)
@@ -309,17 +319,17 @@ jobs:
       - name: Meta
         run: |
           cat > classes/fabric.mod.json <<'JSON'
-          {"schemaVersion":1,"id":"anora","version":"0.6.3","name":"Anora","environment":"client","entrypoints":{"client":["dev.anora.AnoraClient"]},"depends":{"fabricloader":">=0.20.1","minecraft":"26.3","java":">=25","fabric-api":">=0.166.2"}}
+          {"schemaVersion":1,"id":"anora","version":"0.6.4","name":"Anora","environment":"client","entrypoints":{"client":["dev.anora.AnoraClient"]},"depends":{"fabricloader":">=0.20.1","minecraft":"26.3","java":">=25","fabric-api":">=0.166.2"}}
           JSON
           echo '{"key.anora.menu":"Anora"}' > classes/assets/anora/lang/en_us.json
           echo '{"key.anora.menu":"Anora"}' > classes/assets/anora/lang/ru_ru.json
       - name: Compile
         run: |
           javac --release 25 -cp "deps/*" -d classes src/dev/anora/AnoraClient.java
-          jar --create --file output/AnoraClient-0.6.3.jar -C classes .
+          jar --create --file output/AnoraClient-0.6.4.jar -C classes .
       - name: Upload
         uses: actions/upload-artifact@v4
         with:
-          name: AnoraClient-0.6.3-Aurora
+          name: AnoraClient-0.6.4-Aurora
           path: output/*.jar
 # ANORA_END_03
