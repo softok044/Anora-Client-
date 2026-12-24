@@ -1,5 +1,5 @@
 name: Anora Client
-run-name: "Anora 0.3 - Aurora Fix 1.4 #${{ github.run_number }}"
+run-name: "Anora 0.4 - Glass Menu #${{ github.run_number }}"
 on:
   push:
     branches: [main]
@@ -8,7 +8,7 @@ permissions:
   contents: read
 jobs:
   build:
-    name: Anora 0.3 - Minecraft 26.3
+    name: Anora 0.4 - Minecraft 26.3
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -71,10 +71,10 @@ jobs:
           import net.minecraft.network.chat.Component;
           import com.mojang.blaze3d.platform.InputConstants;
           public final class AnoraClient implements ClientModInitializer {
-           static final String[] names={"Watermark","FPS Counter","Coordinates","Clock","Theme"},ru={"Водяной знак","Счётчик FPS","Координаты","Часы","Цветовая тема"},help={"Показывает название Anora.","Показывает FPS.","Показывает X, Y, Z.","Показывает время.","Смена темы."},themes={"Aurora","Sakura","Glacier","Emerald","Sunset","Monochrome"};
+           static final String[] names={"Watermark","FPS Counter","Coordinates","Clock"},desc={"Название клиента","Кадры в секунду","Твои X Y Z","Текущее время"},tabs={"HUD","Стиль"},themes={"Aurora","Sakura","Glacier","Emerald","Sunset","Monochrome"};
            static final int[] colors={0xFF9985FF,0xFFFF91BF,0xFF68CFFF,0xFF54E8AD,0xFFFF9860,0xFFE4E4E4},second={0xFF54E8D0,0xFFFFCEDF,0xFFA3F4FF,0xFF99FFD2,0xFFFFD269,0xFFA3A3A3};
            static boolean[] active={true,true,false,false};
-           static int theme=0;
+           static int theme=0,tab=0;
            static KeyMapping menu;
            static final Path file=FabricLoader.getInstance().getConfigDir().resolve("anora").resolve("aurora.properties");
            static void save(){
@@ -95,8 +95,12 @@ jobs:
             }catch(Exception e){}
            }
            static void box(GuiGraphicsExtractor g,int x,int y,int w,int h,int c){
-            if(w<7||h<7){g.fill(x,y,x+w,y+h,c);return;}
-            g.fill(x+3,y,x+w-3,y+1,c);g.fill(x+1,y+1,x+w-1,y+3,c);g.fill(x,y+3,x+w,y+h-3,c);g.fill(x+1,y+h-3,x+w-1,y+h-1,c);g.fill(x+3,y+h-1,x+w-3,y+h,c);
+            int r=Math.max(0,Math.min(6,Math.min(w,h)/2));
+            for(int i=0;i<r;i++){
+             int in=r-(int)Math.sqrt(r*r-(r-i)*(r-i));
+             g.fill(x+in,y+i,x+w-in,y+i+1,c);g.fill(x+in,y+h-1-i,x+w-in,y+h-i,c);
+            }
+            g.fill(x,y+r,x+w,y+h-r,c);
            }
            static void hud(GuiGraphicsExtractor g){
             Minecraft mc=Minecraft.getInstance();
@@ -107,24 +111,14 @@ jobs:
             if(active[3])l+=(l.isEmpty()?"":"  |  ")+LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm"));
             int y=7;
             if(!l.isEmpty()){
-             int w=mc.font.width(l)+16;
-             box(g,8,y+2,w,21,0x55000000);box(g,7,y,w,21,0xE0101320);
-             for(int i=0;i<32;i++)g.fill(11+(w-8)*i/32,y,11+(w-8)*(i+1)/32,y+2,mix(colors[theme],second[theme],i,31));
+             box(g,7,y,mc.font.width(l)+16,21,0xC0101320);
              g.text(mc.font,l,15,y+7,0xFFF2F3FF);if(active[0])g.text(mc.font,"ANORA",15,y+7,colors[theme]);
              y+=25;
             }
             if(active[2]){
              String t="XYZ  "+(int)mc.player.getX()+"  "+(int)mc.player.getY()+"  "+(int)mc.player.getZ();
-             box(g,7,y,mc.font.width(t)+16,20,0xE0101320);g.fill(9,y+4,11,y+16,second[theme]);g.text(mc.font,t,15,y+6,0xFFF2F3FF);
+             box(g,7,y,mc.font.width(t)+16,20,0xC0101320);g.text(mc.font,t,15,y+6,second[theme]);
             }
-           }
-           static int mix(int a,int b,int i,int n){
-            int c=0xFF000000;
-            for(int s=0;s<=16;s+=8)c|=(((a>>s&255)*(n-i)+(b>>s&255)*i)/n)<<s;
-            return c;
-           }
-           static Component label(int i){
-            return Component.literal(names[i]+": "+(i==4?themes[theme]:(active[i]?"ON":"OFF")));
            }
            public void onInitializeClient(){
             load();menu=new KeyMapping("key.anora.menu",__KEY__,__CATEGORY__);
@@ -132,43 +126,59 @@ jobs:
             ClientTickEvents.END_CLIENT_TICK.register(mc->{while(menu.consumeClick()){if(mc.player!=null&&__FREE__){__OPEN__}}});
            }
            static final class M extends Screen {
-            int tip=-1;
             M(){super(Component.literal("Anora"));}
-            int w(){return Math.max(100,Math.min(320,width-16));}
-            int rh(){return Math.max(18,Math.min(26,(height-100)/5));}
-            int h(){return 88+rh()*5;}
+            int w(){return Math.min(360,width-16);}
+            int ht(){return Math.min(190,height-16);}
             int x(){return (width-w())/2;}
-            int y(){return (height-h())/2;}
-            int r(int i){return y()+40+rh()*i;}
+            int y(){return (height-ht())/2;}
+            int cw(){return (w()-104)/2;}
+            int ch(){return (ht()-44)/3;}
+            int cx(int i){return x()+90+(i%2)*(cw()+6);}
+            int cy(int i){return y()+32+(i/2)*(ch()+4);}
+            int count(){return tab==0?4:6;}
+            void hit(int bx,int by,int bw,int bh,Runnable r){
+             addWidget(Button.builder(Component.literal("Anora"),b->r.run()).bounds(bx,by,bw,bh).build());
+            }
             @Override protected void init(){
-             for(int i=0;i<5;i++){
+             for(int i=0;i<2;i++){final int k=i;hit(x()+8,y()+36+i*28,74,24,()->{tab=k;rebuildWidgets();});}
+             for(int i=0;i<count();i++){
               final int k=i;
-              addRenderableWidget(Button.builder(label(k),b->{
-               if(k==4)theme=(theme+1)%6;else active[k]=!active[k];
-               tip=k;b.setMessage(label(k));save();
-              }).bounds(x()+10,r(k),w()-20,rh()-2).build());
+              hit(cx(i),cy(i),cw(),ch(),()->{if(tab==0)active[k]=!active[k];else theme=k;save();});
              }
-             addRenderableWidget(Button.builder(Component.literal("CLOSE"),b->onClose()).bounds(x()+w()-62,y()+8,52,20).build());
+             hit(x()+w()-28,y()+6,22,20,()->onClose());
             }
             @Override public void extractRenderState(GuiGraphicsExtractor g,int mx,int my,float d){
-             int ax=x(),ay=y(),aw=w();
-             g.fill(0,0,width,height,0x8C080A13);box(g,ax+3,ay+5,aw,h(),0x65000000);box(g,ax,ay,aw,h(),0xF20C0E18);
-             for(int i=0;i<aw-10;i++)g.fill(ax+5+i,ay,ax+6+i,ay+2,mix(colors[theme],second[theme],i,Math.max(1,aw-11)));
-             g.text(font,"ANORA",ax+13,ay+14,colors[theme]);g.text(font,"0.3.3",ax+51,ay+14,0xFFA2A8C4);
-             super.extractRenderState(g,mx,my,d);
-             for(int i=0;i<4;i++)if(active[i])g.fill(ax+5,r(i)+2,ax+8,r(i)+rh()-4,colors[theme]);
-             if(mx>=ax+10&&mx<ax+aw-10)for(int i=0;i<5;i++)if(my>=r(i)&&my<r(i)+rh()-2)tip=i;
-             int b=r(5)+4;box(g,ax+10,b,aw-20,32,0xE5121625);
-             g.text(font,tip<0?"Anora Client":ru[tip],ax+18,b+5,second[theme]);g.text(font,tip<0?"Коснитесь функции":help[tip],ax+18,b+18,0xFFF2F3FF);
+             int ax=x(),ay=y(),c=colors[theme],soft=(c&0xFFFFFF)|0x50000000;
+             box(g,ax-1,ay-1,w()+2,ht()+2,0x60FFFFFF);box(g,ax,ay,w(),ht(),0xD0141824);
+             box(g,ax+4,ay+4,82,ht()-8,0x20FFFFFF);
+             g.text(font,"ANORA",ax+14,ay+14,c);
+             for(int i=0;i<2;i++){
+              int ty=ay+36+i*28;
+              if(tab==i)box(g,ax+8,ty,74,24,soft);
+              g.text(font,tabs[i],ax+18,ty+8,tab==i?0xFFFFFFFF:0xFFA2A8C4);
+             }
+             g.text(font,tab==0?"Элементы HUD":"Цветовая тема",ax+94,ay+12,0xFFF2F3FF);
+             box(g,ax+w()-28,ay+6,22,20,0x30FFFFFF);g.text(font,"X",ax+w()-20,ay+12,0xFFFFFFFF);
+             for(int i=0;i<count();i++){
+              int px=cx(i),py=cy(i);
+              boolean on=tab==0?active[i]:theme==i;
+              if(on)box(g,px-1,py-1,cw()+2,ch()+2,c);
+              box(g,px,py,cw(),ch(),on?0xF0262B40:0xF01D2130);
+              int ty=py+ch()/2-10;
+              g.text(font,tab==0?names[i]:themes[i],px+8,ty,0xFFF2F3FF);
+              g.text(font,tab==0?desc[i]:(on?"Выбрана":"Выбрать"),px+8,ty+13,0xFFA2A8C4);
+              if(tab==0){
+               box(g,px+cw()-30,py+6,24,10,on?c:0xFF454C66);box(g,px+cw()-(on?16:28),py+7,8,8,0xFFFFFFFF);
+              }else box(g,px+cw()-24,py+7,16,10,colors[i]);
+             }
             }
             @Override public boolean mouseClicked(MouseButtonEvent e,boolean d){
              if(super.mouseClicked(e,d))return true;
-             if(e.x()<x()||e.x()>x()+w()||e.y()<y()||e.y()>y()+h()){onClose();return true;}
+             if(e.x()<x()||e.x()>x()+w()||e.y()<y()||e.y()>y()+ht()){onClose();return true;}
              return false;
             }
             @Override public boolean isPauseScreen(){return false;}
             @Override public void onClose(){save();super.onClose();}
-            @Override public boolean shouldCloseOnEsc(){return true;}
            }
           }
           JAVA
@@ -199,18 +209,17 @@ jobs:
       - name: Meta
         run: |
           cat > classes/fabric.mod.json <<'JSON'
-          {"schemaVersion":1,"id":"anora","version":"0.3.3","name":"Anora","environment":"client","entrypoints":{"client":["dev.anora.AnoraClient"]},"depends":{"fabricloader":">=0.20.1","minecraft":"26.3","java":">=25","fabric-api":">=0.166.2"}}
+          {"schemaVersion":1,"id":"anora","version":"0.4.0","name":"Anora","environment":"client","entrypoints":{"client":["dev.anora.AnoraClient"]},"depends":{"fabricloader":">=0.20.1","minecraft":"26.3","java":">=25","fabric-api":">=0.166.2"}}
           JSON
-          mkdir -p classes/assets/anora/lang
           echo '{"key.anora.menu":"Anora"}' > classes/assets/anora/lang/en_us.json
           echo '{"key.anora.menu":"Anora"}' > classes/assets/anora/lang/ru_ru.json
       - name: Compile
         run: |
           javac --release 25 -cp "deps/*" -d classes src/dev/anora/AnoraClient.java
-          jar --create --file output/AnoraClient-0.3.3.jar -C classes .
+          jar --create --file output/AnoraClient-0.4.jar -C classes .
       - name: Upload
         uses: actions/upload-artifact@v4
         with:
-          name: AnoraClient-0.3.3-Aurora
+          name: AnoraClient-0.4-Aurora
           path: output/*.jar
 # ANORA_END_03
