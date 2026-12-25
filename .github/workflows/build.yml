@@ -413,6 +413,7 @@ jobs:
           echo '{"key.anora.menu":"Anora","key.anora.swap":"Anora TotemSwap"}' > classes/assets/anora/lang/ru_ru.json
       - name: Compile
         run: |
+          python3 patch.py
           javac --release 25 -cp "deps/*" -d classes src/dev/anora/AnoraClient.java
           jar --create --file output/AnoraClient-0.6.7.jar -C classes .
       - name: Upload
