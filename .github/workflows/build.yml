@@ -1,278 +1,226 @@
-name: Anora Client
-run-name: "Anora 0.6.7 - AutoSwap #${{ github.run_number }}"
+name: Build Anora Client
 on:
   push:
     branches: [main]
   workflow_dispatch:
-permissions:
-  contents: read
 jobs:
   build:
-    name: Anora 0.6.7 - Minecraft 26.3
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - name: Check integrity
-        run: |
-          grep -Fxq '# ANORA_END_03' .github/workflows/build.yml || { exit 1; }
-      - name: Java 25
-        uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: '25'
-      - name: Deps
-        run: |
-          mkdir -p deps src/dev/anora classes/assets/anora/lang output
-          python3 <<'PY'
-          import json,urllib.request,hashlib,time,zipfile
-          from concurrent.futures import ThreadPoolExecutor
-          def get(u):
-           for n in range(3):
-            try:
-             with urllib.request.urlopen(u,timeout=90) as r: return r.read()
-            except:
-             if n==2: raise
-             time.sleep(3)
-          def save(a,p):
-           d=get(a["url"])
-           if a.get("sha1") and hashlib.sha1(d).hexdigest()!=a["sha1"]: raise
-           open(p,"wb").write(d)
-          v=json.loads(get("https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"))["versions"]
-          mc=json.loads(get(next(x for x in v if x["id"]=="26.3")["url"]))
-          save(mc["downloads"]["client"],"deps/minecraft.jar")
-          ls=[(l["downloads"]["artifact"],f"deps/l{i}.jar") for i,l in enumerate(mc["libraries"]) if l.get("downloads",{}).get("artifact") and "natives-" not in l["downloads"]["artifact"]["path"]]
-          with ThreadPoolExecutor(max_workers=6) as p: list(p.map(lambda i:save(*i),ls))
-          b="https://maven.fabricmc.net/net/fabricmc/"
-          open("deps/l.jar","wb").write(get(b+"fabric-loader/0.20.1/fabric-loader-0.20.1.jar"))
-          open("deps/a.jar","wb").write(get(b+"fabric-api/fabric-api/0.166.2+26.3/fabric-api-0.166.2+26.3.jar"))
-          with zipfile.ZipFile("deps/a.jar") as z:
-           for i,n in enumerate([x for x in z.namelist() if x.startswith("META-INF/jars/") and x.endswith(".jar")]): open(f"deps/f{i}.jar","wb").write(z.read(n))
-          PY
-      - name: Source
-        run: |
-          cat > src/dev/anora/AnoraClient.java <<'JAVA'
-          package dev.anora;
-          import java.nio.file.*;
-          import java.util.Properties;
-          import java.time.LocalTime;
-          import java.time.format.DateTimeFormatter;
-          import net.fabricmc.api.ClientModInitializer;
-          import net.fabricmc.loader.api.FabricLoader;
-          import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
-          import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
-          import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
-          import net.minecraft.client.*;
-          import net.minecraft.client.gui.GuiGraphicsExtractor;
-          import net.minecraft.client.gui.components.Button;
-          import net.minecraft.client.gui.screens.Screen;
-          import net.minecraft.client.input.MouseButtonEvent;
-          import net.minecraft.resources.Identifier;
-          import net.minecraft.network.chat.Component;
-          import net.minecraft.world.effect.MobEffects;
-          import net.minecraft.world.effect.MobEffectInstance;
-          import net.minecraft.world.entity.EquipmentSlot;
-          import com.mojang.blaze3d.platform.InputConstants;
-          public final class AnoraClient implements ClientModInitializer {
-           static final String[] names={"Watermark","FPS Counter","Coordinates","Clock","Fullbright","No Hurt Cam","No Bobbing","No FOV Change","Aim Assist","ArmorHUD","PotionHUD","No Fire","Smooth Camera","AutoSwap"};
-           static final String[] desc={"Название клиента","Кадры в секунду","Твои X Y Z","Текущее время","Видно в темноте","Без тряски урона","Без качания","FOV не скачет","Легитный ассист","Прочность брони","Эффекты зелий","Экран без огня","Плавная камера","Автосмена предмета"};
-           static final String[] tabs={"HUD","Визуал","Бой","Стиль"},themes={"Aurora","Sakura","Glacier","Emerald","Sunset","Monochrome"};
-           static final int[][] tabMap={{0,1,2,3,9,10},{4,5,6,7,11,12},{8,13}};
-           static final int[] colors={0xFF9985FF,0xFFFF91BF,0xFF68CFFF,0xFF54E8AD,0xFFFF9860,0xFFE4E4E4},second={0xFF54E8D0,0xFFFFCEDF,0xFFA3F4FF,0xFF99FFD2,0xFFFFD269,0xFFA3A3A3};
-           static final EquipmentSlot[] SLOTS={EquipmentSlot.HEAD,EquipmentSlot.CHEST,EquipmentSlot.LEGS,EquipmentSlot.FEET};
-           static boolean[] active={true,true,false,false,false,false,false,false,false,false,false,false,false,true};
-           static int theme=0,tab=0,lastSlot=-1;
-           static double tilt=1,fov=1,gamma=0.5;
-           static boolean bob=true,hadItem=false;
-           static Object lastItem=null;
-           static KeyMapping menu;
-           static final Path file=FabricLoader.getInstance().getConfigDir().resolve("anora").resolve("aurora.properties");
-           static void save(){
-            try{
-             Files.createDirectories(file.getParent());Properties p=new Properties();
-             for(int i=0;i<names.length;i++)p.setProperty(names[i],""+active[i]);
-             p.setProperty("theme",""+theme);p.setProperty("tilt",""+tilt);p.setProperty("fov",""+fov);p.setProperty("bob",""+bob);p.setProperty("gamma",""+gamma);
-             try(var o=Files.newOutputStream(file)){p.store(o,"Anora");}
-            }catch(Exception e){}
-           }
-           static void load(){
-            if(!Files.exists(file)){save();return;}
-            try(var i=Files.newInputStream(file)){
-             Properties p=new Properties();p.load(i);
-             for(int j=0;j<names.length;j++)active[j]=Boolean.parseBoolean(p.getProperty(names[j],""+active[j]));
-             theme=Math.floorMod(Integer.parseInt(p.getProperty("theme","0")),6);
-             tilt=Double.parseDouble(p.getProperty("tilt","1"));fov=Double.parseDouble(p.getProperty("fov","1"));bob=Boolean.parseBoolean(p.getProperty("bob","true"));gamma=Double.parseDouble(p.getProperty("gamma","0.5"));
-            }catch(Exception e){}
-           }
-           static void toggle(int i){
-            var o=Minecraft.getInstance().options;active[i]=!active[i];
-            if(i==4){if(active[i])gamma=o.gamma().get();else o.gamma().set(gamma);}
-            if(i==5){if(active[i])tilt=o.damageTiltStrength().get();else o.damageTiltStrength().set(tilt);}
-            if(i==6){if(active[i])bob=o.bobView().get();else o.bobView().set(bob);}
-            if(i==7){if(active[i])fov=o.fovEffectScale().get();else o.fovEffectScale().set(fov);}
-           }
-           static void setFireTicks(net.minecraft.world.entity.Entity e,int ticks){
-            try{e.getClass().getMethod("setRemainingFireTicks",int.class).invoke(e,ticks);
-            }catch(Exception ex1){try{e.getClass().getMethod("setFireTicks",int.class).invoke(e,ticks);}catch(Exception ex2){}}
-           }
-           static void autoSwap(Minecraft mc){
-            if(mc.player==null)return;
-            try{
-             var inv=mc.player.getInventory();java.lang.reflect.Field f=null;
-             for(String s:new String[]{"selected","selectedSlot"}){try{f=inv.getClass().getDeclaredField(s);f.setAccessible(true);break;}catch(Exception e){}}
-             if(f==null)return;
-             int cur=f.getInt(inv);var st=inv.getItem(cur);
-             if(!st.isEmpty()){lastItem=st.getItem();lastSlot=cur;hadItem=true;return;}
-             if(hadItem&&cur==lastSlot&&lastItem!=null){
-              for(int i=0;i<9;i++){var s=inv.getItem(i);if(!s.isEmpty()&&s.getItem()==lastItem){f.setInt(inv,i);break;}}
-             }
-             hadItem=false;
-            }catch(Throwable e){}
-           }
-           static void aimAssist(Minecraft mc){
-            if(mc.player==null||mc.level==null)return;
-            net.minecraft.world.entity.Entity target=null;double closest=4.5,fovThreshold=40.0;
-            for(net.minecraft.world.entity.Entity e:mc.level.entitiesForRendering()){
-             if(e==mc.player||!(e instanceof net.minecraft.world.entity.LivingEntity)||!e.isAlive()||e.isInvisible())continue;
-             double dx=e.getX()-mc.player.getX(),dz=e.getZ()-mc.player.getZ(),d=Math.sqrt(dx*dx+dz*dz);
-             float ty=(float)(Math.toDegrees(Math.atan2(dz,dx))-90.0),dyaw=wrap(ty-mc.player.getYRot());
-             if(Math.abs(dyaw)<fovThreshold&&d<closest){target=e;closest=d;}
+    - uses: actions/checkout@v4
+    - uses: actions/setup-java@v4
+      with:
+        distribution: temurin
+        java-version: 25
+    - name: Download Dependencies
+      run: |
+        mkdir -p libs src/main/java/com/anora/client src/main/resources
+        curl -s https://piston-meta.mojang.com/mc/game/version_manifest_v2.json | jq -r '.versions[] | select(.id=="26.3") | .url' | xargs curl -s | jq -r '.downloads.client.url' | xargs curl -s -o libs/minecraft.jar
+        curl -s -L -o libs/fabric-loader.jar "https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.20.1/fabric-loader-0.20.1.jar"
+        curl -s -L -o libs/fabric-api.jar "https://maven.fabricmc.net/net/fabricmc/fabric-api/fabric-api/0.166.2+26.3/fabric-api-0.166.2+26.3.jar"
+    - name: Write Mod Files
+      run: |
+        cat << 'EOF' > src/main/resources/fabric.mod.json
+        {"schemaVersion":1,"id":"anora","version":"0.6.7","name":"Anora Client","entrypoints":{"client":["com.anora.client.AnoraClient"]},"depends":{"fabricloader":">=0.20.0","minecraft":"26.3"}}
+        EOF
+        cat << 'EOF' > src/main/java/com/anora/client/AnoraClient.java
+        package com.anora.client;
+        import net.fabricmc.api.ClientModInitializer;
+        import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+        import net.fabricmc.fabric.api.client.rendering.v1.hud.HudRenderCallback;
+        import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
+        import net.minecraft.client.Minecraft;
+        import net.minecraft.client.KeyMapping;
+        import net.minecraft.client.gui.GuiGraphics;
+        import net.minecraft.client.gui.screens.Screen;
+        import net.minecraft.network.chat.Component;
+        import net.minecraft.world.entity.EquipmentSlot;
+        import net.minecraft.world.entity.LivingEntity;
+        import net.minecraft.world.item.ItemStack;
+        import net.minecraft.world.inventory.ClickType;
+        import java.util.*;
+        import java.lang.reflect.*;
+
+        public class AnoraClient implements ClientModInitializer {
+            public static boolean[] enabled = new boolean[14];
+            public static int theme = 0;
+            public static String[] names = {"Watermark","FPS Counter","Coordinates","Clock","Fullbright","No Hurt Cam","No Bobbing","No FOV Change","Aim Assist","ArmorHUD","PotionHUD","No Fire","Smooth Camera","TotemSwap"};
+            public static KeyMapping menuKey, swapKey;
+            public static int[][] themes = {{0x40102030,0xFF00E5FF},{0x40301020,0xFFFF4081},{0x40102535,0xFF80D8FF},{0x40103018,0xFF00E676},{0x40351810,0xFFFFAB40},{0x40202020,0xFFFFFFFF}};
+            public static int[][] tabMap = {{0,1,2,3,9,10},{4,5,6,7,11,12},{8,13}};
+            public static String[] tabs = {"HUD","Визуал","Бой","Стиль"};
+            static Method renderItemMethod;
+
+            @Override public void onInitializeClient() {
+                Arrays.fill(enabled, true);
+                menuKey = KeyBindingHelper.registerKeyBinding(new KeyMapping("key.anora.menu", 85, "Anora Client"));
+                swapKey = KeyBindingHelper.registerKeyBinding(new KeyMapping("key.anora.swap", 70, "Anora Client"));
+                try {
+                    for(Method m: GuiGraphics.class.getMethods()) {
+                        if(m.getParameterCount() >= 3 && m.getParameterTypes()[0] == ItemStack.class && m.getParameterTypes()[1] == int.class && m.getParameterTypes()[2] == int.class) {
+                            renderItemMethod = m; break;
+                        }
+                    }
+                }catch(Exception e){}
+                ClientTickEvents.END_CLIENT_TICK.register(mc -> {
+                    while (menuKey.consumeClick()) mc.setScreen(new AnoraMenu());
+                    if (mc.player != null && mc.level != null) {
+                        while (swapKey.consumeClick()) {
+                            if (enabled[13]) doSwap(mc);
+                        }
+                        if (enabled[8]) doAim(mc);
+                    }
+                });
+                HudRenderCallback.EVENT.register((gfx, delta) -> renderHUD(gfx));
             }
-            if(target!=null){
-             double dx=target.getX()-mc.player.getX(),dy=(target.getY()+target.getEyeHeight())-(mc.player.getY()+mc.player.getEyeHeight()),dz=target.getZ()-mc.player.getZ();
-             float ty=(float)(Math.toDegrees(Math.atan2(dz,dx))-90.0),tp=(float)-Math.toDegrees(Math.atan2(dy,Math.sqrt(dx*dx+dz*dz)));
-             mc.player.setYRot(mc.player.getYRot()+wrap(ty-mc.player.getYRot())*0.12f);mc.player.setXRot(mc.player.getXRot()+(tp-mc.player.getXRot())*0.12f);
+
+            static void doSwap(Minecraft mc) {
+                try {
+                    ItemStack off = mc.player.getItemBySlot(EquipmentSlot.OFFHAND);
+                    String offName = off.isEmpty() ? "" : off.getItem().toString().toLowerCase();
+                    boolean hasTotem = offName.contains("totem");
+                    int target = -1;
+                    for (int i = 0; i < 9; i++) {
+                        ItemStack it = mc.player.getInventory().getItem(i);
+                        if (it.isEmpty()) continue;
+                        String n = it.getItem().toString().toLowerCase();
+                        if (hasTotem) {
+                            if (n.contains("sphere") || n.contains("head") || n.contains("skull") || n.contains("ball")) { target = i; break; }
+                        } else {
+                            if (n.contains("totem")) { target = i; break; }
+                        }
+                    }
+                    if (target != -1) {
+                        int cid = mc.player.containerMenu.containerId;
+                        mc.gameMode.handleInventoryMouseClick(cid, 45, target, ClickType.SWAP, mc.player);
+                    }
+                }catch(Exception ignored){}
             }
-           }
-           static float wrap(float a){float v=a%360f;if(v>=180f)v-=360f;if(v<-180f)v+=360f;return v;}
-           static void tick(Minecraft mc){
-            if(mc.player==null)return;
-            if(active[5])mc.options.damageTiltStrength().set(0.0);
-            if(active[6])mc.options.bobView().set(false);
-            if(active[7])mc.options.fovEffectScale().set(0.0);
-            var e=mc.player.getEffect(MobEffects.NIGHT_VISION);
-            if(active[4]){if(e==null)mc.player.addEffect(new MobEffectInstance(MobEffects.NIGHT_VISION,-1,0,false,false,false));}
-            else if(e!=null&&e.isInfiniteDuration()&&!e.isVisible())mc.player.removeEffect(MobEffects.NIGHT_VISION);
-            if(active[8])aimAssist(mc);
-            if(active[11])setFireTicks(mc.player,0);
-            if(active[13])autoSwap(mc);
-            __SMOOTH__
-           }
-           static void box(GuiGraphicsExtractor g,int x,int y,int w,int h,int c){
-            int r=Math.max(0,Math.min(6,Math.min(w,h)/2));
-            for(int i=0;i<r;i++){
-             int in=r-(int)Math.sqrt(r*r-(r-i)*(r-i));g.fill(x+in,y+i,x+w-in,y+i+1,c);g.fill(x+in,y+h-1-i,x+w-in,y+h-i,c);
+
+            static void doAim(Minecraft mc) {
+                LivingEntity best = null; double bd = 5.0;
+                for (Object o : mc.level.entitiesForRendering()) {
+                    if (o instanceof LivingEntity e && e != mc.player && e.isAlive() && !e.isInvisible()) {
+                        double d = mc.player.distanceTo(e);
+                        if (d < bd) { bd = d; best = e; }
+                    }
+                }
+                if (best != null) {
+                    double dx = best.getX() - mc.player.getX(), dz = best.getZ() - mc.player.getZ(), dy = (best.getY() + best.getEyeHeight()*0.7) - mc.player.getEyePosition().y;
+                    float ty = (float)(-Math.toDegrees(Math.atan2(dx, dz))), tp = (float)(-Math.toDegrees(Math.atan2(dy, Math.sqrt(dx*dx + dz*dz))));
+                    mc.player.setYRot(mc.player.getYRot() + clamp(wrap(ty - mc.player.getYRot()), -4f, 4f));
+                    mc.player.setXRot(mc.player.getXRot() + clamp(wrap(tp - mc.player.getXRot()), -3f, 3f));
+                }
             }
-            g.fill(x,y+r,x+w,y+h-r,c);
-           }
-           static void hud(GuiGraphicsExtractor g){
-            Minecraft mc=Minecraft.getInstance();if(mc.player==null)return;
-            String l="";if(active[0])l="ANORA";if(active[1])l+=(l.isEmpty()?"":"  |  ")+mc.getFps()+" FPS";if(active[3])l+=(l.isEmpty()?"":"  |  ")+LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm"));
-            int y=7;
-            if(!l.isEmpty()){box(g,7,y,mc.font.width(l)+16,21,0xC0101320);g.text(mc.font,l,15,y+7,0xFFF2F3FF);if(active[0])g.text(mc.font,"ANORA",15,y+7,colors[theme]);y+=25;}
-            if(active[2]){String t="XYZ  "+(int)mc.player.getX()+"  "+(int)mc.player.getY()+"  "+(int)mc.player.getZ();box(g,7,y,mc.font.width(t)+16,20,0xC0101320);g.text(mc.font,t,15,y+6,second[theme]);}
-            if(active[9]){
-             int ax=mc.getWindow().getGuiScaledWidth()-110,ay=mc.getWindow().getGuiScaledHeight()-95;box(g,ax,ay,102,78,0xC0101320);g.text(mc.font,"ARMOR",ax+8,ay+6,colors[theme]);
-             String[] armor={"HELM","CHEST","LEGS","BOOTS"};
-             for(int i=0;i<4;i++){
-              var item=mc.player.getItemBySlot(SLOTS[i]);int ty=ay+18+i*14;g.text(mc.font,armor[i],ax+8,ty,0xFFF2F3FF);
-              if(item.isEmpty())g.text(mc.font,"NONE",ax+50,ty,0x50FFA2A8);
-              else{int max=item.getMaxDamage(),curr=max-item.getDamageValue(),pct=max==0?100:(curr*100/max),col=pct>50?0xFF54E8AD:(pct>20?0xFFFF9860:0xFFFF4B4B);box(g,ax+46,ty+2,32,4,0x30FFFFFF);g.fill(ax+46,ty+2,ax+46+(32*pct/100),ty+6,col);g.text(mc.font,pct+"%",ax+82,ty-1,col);}
-             }
+            static float wrap(float a){while(a<-180)a+=360;while(a>=180)a-=360;return a;}
+            static float clamp(float v,float mn,float mx){return Math.max(mn,Math.min(mx,v));}
+
+            static void renderHUD(GuiGraphics gfx) {
+                Minecraft mc = Minecraft.getInstance();
+                if (mc.player == null || mc.options.hideGui) return;
+                int ac = themes[theme][1];
+                int y = 5;
+                if (enabled[0]) { gfx.fill(4, y - 1, 100, y + 11, themes[theme][0]); gfx.drawString(mc.font, "§lANORA§r §7v0.6.7", 6, y, ac, false); y += 14; }
+                if (enabled[1]) { gfx.drawString(mc.font, "FPS: §f" + mc.getFps(), 6, y, ac, false); y += 11; }
+                if (enabled[2]) { gfx.drawString(mc.font, String.format("XYZ: §f%d %d %d", mc.player.getBlockX(), mc.player.getBlockY(), mc.player.getBlockZ()), 6, y, ac, false); y += 11; }
+                if (enabled[3]) { gfx.drawString(mc.font, "Time: §f" + String.format("%02d:%02d", (System.currentTimeMillis()/3600000+3)%24, (System.currentTimeMillis()/60000)%60), 6, y, ac, false); y += 11; }
+                if (enabled[9] && renderItemMethod != null) {
+                    EquipmentSlot[] sl = {EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET, EquipmentSlot.MAINHAND, EquipmentSlot.OFFHAND};
+                    int ax = mc.getWindow().getGuiScaledWidth() / 2 + 10, ay = mc.getWindow().getGuiScaledHeight() - 19;
+                    for (EquipmentSlot s : sl) {
+                        ItemStack it = mc.player.getItemBySlot(s);
+                        if (!it.isEmpty()) {
+                            try { renderItemMethod.invoke(gfx, it, ax, ay); ax += 17; } catch(Exception ignored){}
+                        }
+                    }
+                }
+                if (enabled[10]) {
+                    int py = y + 2;
+                    for (var eff : mc.player.getActiveEffects()) {
+                        String txt = eff.getEffect().value().getDescriptionId().replace("effect.minecraft.", "") + " " + (eff.getAmplifier() + 1) + " §7(" + (eff.getDuration()/20) + "s)";
+                        gfx.drawString(mc.font, txt, 6, py, ac, false); py += 10;
+                    }
+                }
             }
-            if(active[10]){
-             var fxList=mc.player.getActiveEffects();
-             if(!fxList.isEmpty()){
-              int ax=mc.getWindow().getGuiScaledWidth()-110,py=10;
-              for(var fx:fxList){
-               box(g,ax,py,102,22,0xC0101320);String name="Potion";
-               try{name=Component.translatable(fx.getEffect().value().getDescriptionId()).getString();if(name.length()>8)name=name.substring(0,7)+"..";}catch(Exception ex){}
-               int ticks=fx.getDuration(),secs=ticks/20,mins=secs/60;secs%=60;String time=(ticks<0||ticks>100000)?"**:**":String.format("%02d:%02d",mins,secs);
-               int col=colors[theme];try{col=fx.getEffect().value().getColor()|0xFF000000;}catch(Exception ex){}
-               g.fill(ax+4,py+4,ax+6,py+18,col);g.text(mc.font,name+(fx.getAmplifier()>0?" "+(fx.getAmplifier()+1):""),ax+10,py+3,0xFFF2F3FF);g.text(mc.font,time,ax+10,py+11,0xFFA2A8C4);py+=25;
-              }
-             }
+        }
+
+        class AnoraMenu extends Screen {
+            int curTab = 0;
+            public AnoraMenu() { super(Component.literal("Anora")); }
+            @Override public boolean isPauseScreen() { return false; }
+            @Override public void render(GuiGraphics gfx, int mx, int my, float pt) {
+                int w = width, h = height, pw = 340, ph = 210, px = (w - pw) / 2, py = (h - ph) / 2;
+                gfx.fill(0, 0, w, h, 0x70000000);
+                gfx.fill(px, py, px + pw, py + ph, AnoraClient.themes[AnoraClient.theme][0]);
+                gfx.fill(px, py, px + pw, py + 22, 0x50000000);
+                int ac = AnoraClient.themes[AnoraClient.theme][1];
+                gfx.drawString(font, "§lANORA CLIENT §7v0.6.7", px + 8, py + 7, ac, false);
+                gfx.drawString(font, "✕", px + pw - 14, py + 7, 0xFFFF5555, false);
+
+                for (int i = 0; i < AnoraClient.tabs.length; i++) {
+                    int tx = px + 8 + i * 50, ty = py + 26;
+                    gfx.fill(tx, ty, tx + 46, ty + 16, i == curTab ? (ac & 0x40FFFFFF) : 0x20000000);
+                    gfx.drawString(font, AnoraClient.tabs[i], tx + 5, ty + 4, i == curTab ? ac : 0xFFAAAAAA, false);
+                }
+
+                if (curTab < 3) {
+                    int[] feats = AnoraClient.tabMap[curTab];
+                    for (int i = 0; i < feats.length; i++) {
+                        int idx = feats[i];
+                        int cx = px + 10 + (i % 2) * 160, cy = py + 48 + (i / 2) * 24;
+                        boolean on = AnoraClient.enabled[idx];
+                        gfx.fill(cx, cy, cx + 152, cy + 20, on ? (ac & 0x30FFFFFF) : 0x20000000);
+                        gfx.drawString(font, AnoraClient.names[idx], cx + 6, cy + 6, on ? 0xFFFFFFFF : 0xFF888888, false);
+                        gfx.fill(cx + 134, cy + 5, cx + 146, cy + 15, on ? ac : 0xFF444444);
+                    }
+                } else {
+                    String[] thNames = {"Aurora","Sakura","Glacier","Emerald","Sunset","Monochrome"};
+                    for (int i = 0; i < 6; i++) {
+                        int cx = px + 10 + (i % 2) * 160, cy = py + 48 + (i / 2) * 24;
+                        boolean sel = AnoraClient.theme == i;
+                        gfx.fill(cx, cy, cx + 152, cy + 20, sel ? (ac & 0x40FFFFFF) : 0x20000000);
+                        gfx.fill(cx + 4, cy + 4, cx + 16, cy + 16, AnoraClient.themes[i][1]);
+                        gfx.drawString(font, thNames[i], cx + 22, cy + 6, sel ? ac : 0xFFFFFFFF, false);
+                    }
+                }
+                super.render(gfx, mx, my, pt);
             }
-           }
-           public void onInitializeClient(){
-            load();menu=new KeyMapping("key.anora.menu",__KEY__,__CATEGORY__);KeyMappingHelper.__REGISTER__(menu);HudElementRegistry.__HUD__(__ID__,(g,d)->hud(g));
-            ClientTickEvents.END_CLIENT_TICK.register(mc->{tick(mc);while(menu.consumeClick()){if(mc.player!=null&&__FREE__){__OPEN__}}});
-           }
-           static final class M extends Screen {
-            M(){super(Component.literal("Anora"));}
-            int w(){return Math.min(360,width-16);}
-            int ht(){return Math.min(190,height-16);}
-            int x(){return (width-w())/2;}
-            int y(){return (height-ht())/2;}
-            int cw(){return (w()-104)/2;}
-            int ch(){return (ht()-44)/3;}
-            int cx(int i){return x()+90+(i%2)*(cw()+6);}
-            int cy(int i){return y()+32+(i/2)*(ch()+4);}
-            int count(){return tab==3?6:tabMap[tab].length;}
-            void hit(int bx,int by,int bw,int bh,Runnable r){addWidget(Button.builder(Component.literal("Anora"),b->r.run()).bounds(bx,by,bw,bh).build());}
-            @Override protected void init(){
-             for(int i=0;i<4;i++){final int k=i;hit(x()+8,y()+36+i*28,74,24,()->{tab=k;rebuildWidgets();});}
-             for(int i=0;i<count();i++){final int k=i;hit(cx(i),cy(i),cw(),ch(),()->{if(tab==3)theme=k;else toggle(tabMap[tab][k]);save();});}
-             hit(x()+w()-28,y()+6,22,20,()->onClose());
+            @Override public boolean mouseClicked(double mx, double my, int btn) {
+                int w = width, h = height, pw = 340, ph = 210, px = (w - pw) / 2, py = (h - ph) / 2;
+                if (mx >= px + pw - 20 && mx <= px + pw && my >= py && my <= py + 22) { onClose(); return true; }
+                for (int i = 0; i < AnoraClient.tabs.length; i++) {
+                    int tx = px + 8 + i * 50, ty = py + 26;
+                    if (mx >= tx && mx <= tx + 46 && my >= ty && my <= ty + 16) { curTab = i; return true; }
+                }
+                if (curTab < 3) {
+                    int[] feats = AnoraClient.tabMap[curTab];
+                    for (int i = 0; i < feats.length; i++) {
+                        int cx = px + 10 + (i % 2) * 160, cy = py + 48 + (i / 2) * 24;
+                        if (mx >= cx && mx <= cx + 152 && my >= cy && my <= cy + 20) {
+                            AnoraClient.enabled[feats[i]] = !AnoraClient.enabled[feats[i]]; return true;
+                        }
+                    }
+                } else {
+                    for (int i = 0; i < 6; i++) {
+                        int cx = px + 10 + (i % 2) * 160, cy = py + 48 + (i / 2) * 24;
+                        if (mx >= cx && mx <= cx + 152 && my >= cy && my <= cy + 20) {
+                            AnoraClient.theme = i; return true;
+                        }
+                    }
+                }
+                return super.mouseClicked(mx, my, btn);
             }
-            @Override public void extractRenderState(GuiGraphicsExtractor g,int mx,int my,float d){
-             int ax=x(),ay=y(),c=colors[theme],soft=(c&0xFFFFFF)|0x50000000;
-             box(g,ax-1,ay-1,w()+2,ht()+2,0x60FFFFFF);box(g,ax,ay,w(),ht(),0xD0141824);box(g,ax+4,ay+4,82,ht()-8,0x20FFFFFF);g.text(font,"ANORA",ax+14,ay+14,c);
-             for(int i=0;i<4;i++){int ty=ay+36+i*28;if(tab==i)box(g,ax+8,ty,74,24,soft);g.text(font,tabs[i],ax+18,ty+8,tab==i?0xFFFFFFFF:0xFFA2A8C4);}
-             g.text(font,tab==0?"Элементы HUD":(tab==1?"Визуал":(tab==2?"Боевые функции":"Цветовая тема")),ax+94,ay+12,0xFFF2F3FF);
-             box(g,ax+w()-28,ay+6,22,20,0x30FFFFFF);g.text(font,"X",ax+w()-20,ay+12,0xFFFFFFFF);
-             for(int i=0;i<count();i++){
-              int px=cx(i),py=cy(i),n=tab==3?i:tabMap[tab][i];boolean on=tab==3?theme==i:active[n];
-              if(on)box(g,px-1,py-1,cw()+2,ch()+2,c);
-              box(g,px,py,cw(),ch(),on?0xF0262B40:0xF01D2130);
-              int ty=py+ch()/2-10;g.text(font,tab==3?themes[i]:names[n],px+8,ty,0xFFF2F3FF);g.text(font,tab==3?(on?"Выбрана":"Выбрать"):desc[n],px+8,ty+13,0xFFA2A8C4);
-              if(tab!=3){box(g,px+cw()-30,py+6,24,10,on?c:0xFF454C66);box(g,px+cw()-(on?16:28),py+7,8,8,0xFFFFFFFF);}
-              else box(g,px+cw()-24,py+7,16,10,colors[i]);
-             }
-            }
-            @Override public boolean mouseClicked(MouseButtonEvent e,boolean d){if(super.mouseClicked(e,d))return true;if(e.x()<x()||e.x()>x()+w()||e.y()<y()||e.y()>y()+ht()){onClose();return true;}return false;}
-            @Override public boolean isPauseScreen(){return false;}
-            @Override public void onClose(){save();super.onClose();}
-           }
-          }
-          JAVA
-      - name: API
-        run: |
-          python3 <<'PY'
-          import subprocess
-          def j(n): return subprocess.run(["javap","-public","-classpath","deps/*",n],capture_output=True,text=True).stdout
-          m,f="net.minecraft.client.","net.fabricmc.fabric.api.client."
-          i={k:j(v) for k,v in {"h":f+"keymapping.v1.KeyMappingHelper","c":m+"KeyMapping$Category","r":f+"rendering.v1.hud.HudElementRegistry","id":"net.minecraft.resources.Identifier","in":"com.mojang.blaze3d.platform.InputConstants","mc":m+"Minecraft","g":m+"gui.Gui","o":m+"Options"}.items()}
-          v={"REGISTER":"registerKeyMapping" if "registerKeyMapping(" in i["h"] else "registerKeyBinding",
-             "CATEGORY":"KeyMapping.Category.MISC" if " MISC;" in i["c"] else "KeyMapping.Category.GAMEPLAY",
-             "HUD":"addLast" if "addLast(" in i["r"] else "addFirst",
-             "ID":'Identifier.fromNamespaceAndPath("anora","w")' if "fromNamespaceAndPath(" in i["id"] else 'Identifier.parse("anora:w")'}
-          for k in ["KEY_RSHIFT","KEY_RIGHT_SHIFT","KEY_RIGHTSHIFT"]:
-           if k in i["in"]: v["KEY"]="InputConstants."+k; break
-          if "KEY" not in v: v["KEY"]='InputConstants.getKey("key.keyboard.right.shift").getValue()'
-          s="net.minecraft.client.gui.screens.Screen"
-          v["OPEN"]="mc.setScreen(new M());" if "setScreen("+s+")" in i["mc"] else ("mc.gui.setScreen(new M());" if "setScreen("+s+")" in i["g"] else "mc.setScreenAndShow(new M());")
-          v["FREE"]="mc.getScreen()==null" if "getScreen();" in i["mc"] else "mc.mouseHandler.isMouseGrabbed()"
-          opt=i["o"]
-          if "boolean smoothCamera;" in opt: v["SMOOTH"]="if(mc.options.smoothCamera!=active[12])mc.options.smoothCamera=active[12];"
-          elif "smoothCamera();" in opt: v["SMOOTH"]="if(mc.options.smoothCamera().get()!=active[12])mc.options.smoothCamera().set(active[12]);"
-          elif "smoothCamera;" in opt: v["SMOOTH"]="if(mc.options.smoothCamera.get()!=active[12])mc.options.smoothCamera.set(active[12]);"
-          else: v["SMOOTH"]=""
-          src=open("src/dev/anora/AnoraClient.java").read()
-          for k,val in v.items(): src=src.replace("__"+k+"__",val)
-          open("src/dev/anora/AnoraClient.java","w").write(src)
-          PY
-      - name: Meta and Compile
-        run: |
-          cat > classes/fabric.mod.json <<'JSON'
-          {"schemaVersion":1,"id":"anora","version":"0.6.7","name":"Anora","environment":"client","entrypoints":{"client":["dev.anora.AnoraClient"]},"depends":{"fabricloader":">=0.20.1","minecraft":"26.3","java":">=25","fabric-api":">=0.166.2"}}
-          JSON
-          echo '{"key.anora.menu":"Anora"}' > classes/assets/anora/lang/en_us.json
-          echo '{"key.anora.menu":"Anora"}' > classes/assets/anora/lang/ru_ru.json
-          javac --release 25 -cp "deps/*" -d classes src/dev/anora/AnoraClient.java
-          jar --create --file output/AnoraClient-0.6.7.jar -C classes .
-      - name: Upload
-        uses: actions/upload-artifact@v4
-        with:
-          name: AnoraClient-0.6.7-Aurora
-          path: output/*.jar
+        }
+        EOF
+    - name: Compile and Build JAR
+      run: |
+        CP="libs/minecraft.jar:libs/fabric-loader.jar:libs/fabric-api.jar"
+        javac -cp "$CP" -d bin src/main/java/com/anora/client/*.java
+        cp -r src/main/resources/* bin/
+        cd bin && jar -cvf ../AnoraClient-0.6.7.jar . && cd ..
+    - name: Upload Artifact
+      uses: actions/upload-artifact@v4
+      with:
+        name: AnoraClient-0.6.7-Aurora
+        path: AnoraClient-0.6.7.jar
 # ANORA_END_03
