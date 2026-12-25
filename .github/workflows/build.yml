@@ -415,10 +415,10 @@ jobs:
         run: |
           python3 patch.py
           javac --release 25 -cp "deps/*" -d classes src/dev/anora/AnoraClient.java
-          jar --create --file output/AnoraClient-0.6.7.jar -C classes .
+          jar --create --file output/AnoraClient-0.6.8.jar -C classes .
       - name: Upload
         uses: actions/upload-artifact@v4
         with:
-          name: AnoraClient-0.6.7-Aurora
+          name: AnoraClient-0.6.8-Aurora
           path: output/*.jar
 # ANORA_END_03
