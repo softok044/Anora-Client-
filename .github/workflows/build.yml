@@ -1,5 +1,5 @@
 name: Anora Client
-run-name: "Anora 0.6.7 - AutoSwap #${{ github.run_number }}"
+run-name: "Anora 0.6.7 - Custom Swap #${{ github.run_number }}"
 on:
   push:
     branches: [main]
@@ -26,19 +26,20 @@ jobs:
           python3 <<'PY'
           import json,urllib.request,hashlib,time,zipfile
           from concurrent.futures import ThreadPoolExecutor
-          def get(u):
+          def get(url):
            for n in range(3):
             try:
-             with urllib.request.urlopen(u,timeout=90) as r: return r.read()
+             with urllib.request.urlopen(url,timeout=90) as r: return r.read()
             except:
              if n==2: raise
              time.sleep(3)
-          def save(a,p):
+          def save(a,path):
            d=get(a["url"])
            if a.get("sha1") and hashlib.sha1(d).hexdigest()!=a["sha1"]: raise
-           open(p,"wb").write(d)
+           open(path,"wb").write(d)
           v=json.loads(get("https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"))["versions"]
-          mc=json.loads(get(next(x for x in v if x["id"]=="26.3")["url"]))
+          e=next(x for x in v if x["id"]=="26.3")
+          mc=json.loads(get(e["url"]))
           save(mc["downloads"]["client"],"deps/minecraft.jar")
           ls=[(l["downloads"]["artifact"],f"deps/l{i}.jar") for i,l in enumerate(mc["libraries"]) if l.get("downloads",{}).get("artifact") and "natives-" not in l["downloads"]["artifact"]["path"]]
           with ThreadPoolExecutor(max_workers=6) as p: list(p.map(lambda i:save(*i),ls))
@@ -73,24 +74,26 @@ jobs:
           import net.minecraft.world.entity.EquipmentSlot;
           import com.mojang.blaze3d.platform.InputConstants;
           public final class AnoraClient implements ClientModInitializer {
-           static final String[] names={"Watermark","FPS Counter","Coordinates","Clock","Fullbright","No Hurt Cam","No Bobbing","No FOV Change","Aim Assist","ArmorHUD","PotionHUD","No Fire","Smooth Camera","AutoSwap"};
-           static final String[] desc={"Название клиента","Кадры в секунду","Твои X Y Z","Текущее время","Видно в темноте","Без тряски урона","Без качания","FOV не скачет","Легитный ассист","Прочность брони","Эффекты зелий","Экран без огня","Плавная камера","Автосмена предмета"};
+           static final String[] names={"Watermark","FPS Counter","Coordinates","Clock","Fullbright","No Hurt Cam","No Bobbing","No FOV Change","Aim Assist","ArmorHUD","PotionHUD","No Fire","Smooth Camera","TotemSwap"};
+           static final String[] desc={"Название клиента","Кадры в секунду","Твои X Y Z","Текущее время","Видно в темноте","Без тряски урона","Без качания","FOV не скачет","Легитный ассист","Прочность брони","Эффекты зелий","Экран без огня","Плавная камера","Тотем/сфера: F"};
            static final String[] tabs={"HUD","Визуал","Бой","Стиль"},themes={"Aurora","Sakura","Glacier","Emerald","Sunset","Monochrome"};
            static final int[][] tabMap={{0,1,2,3,9,10},{4,5,6,7,11,12},{8,13}};
            static final int[] colors={0xFF9985FF,0xFFFF91BF,0xFF68CFFF,0xFF54E8AD,0xFFFF9860,0xFFE4E4E4},second={0xFF54E8D0,0xFFFFCEDF,0xFFA3F4FF,0xFF99FFD2,0xFFFFD269,0xFFA3A3A3};
            static final EquipmentSlot[] SLOTS={EquipmentSlot.HEAD,EquipmentSlot.CHEST,EquipmentSlot.LEGS,EquipmentSlot.FEET};
-           static boolean[] active={true,true,false,false,false,false,false,false,false,false,false,false,false,true};
-           static int theme=0,tab=0,lastSlot=-1;
+           static boolean[] active={true,true,false,false,false,false,false,false,false,false,false,false,false,false};
+           static int theme=0,tab=0,activeField=0;
            static double tilt=1,fov=1,gamma=0.5;
-           static boolean bob=true,hadItem=false;
-           static Object lastItem=null;
-           static KeyMapping menu;
+           static boolean bob=true;
+           static KeyMapping menu,swapKey;
+           static String swap1="totem",swap2="head";
            static final Path file=FabricLoader.getInstance().getConfigDir().resolve("anora").resolve("aurora.properties");
            static void save(){
             try{
-             Files.createDirectories(file.getParent());Properties p=new Properties();
-             for(int i=0;i<names.length;i++)p.setProperty(names[i],""+active[i]);
+             Files.createDirectories(file.getParent());
+             Properties p=new Properties();
+             for(int i=0;i<14;i++)p.setProperty(names[i],""+active[i]);
              p.setProperty("theme",""+theme);p.setProperty("tilt",""+tilt);p.setProperty("fov",""+fov);p.setProperty("bob",""+bob);p.setProperty("gamma",""+gamma);
+             p.setProperty("swap1",swap1);p.setProperty("swap2",swap2);
              try(var o=Files.newOutputStream(file)){p.store(o,"Anora");}
             }catch(Exception e){}
            }
@@ -98,13 +101,15 @@ jobs:
             if(!Files.exists(file)){save();return;}
             try(var i=Files.newInputStream(file)){
              Properties p=new Properties();p.load(i);
-             for(int j=0;j<names.length;j++)active[j]=Boolean.parseBoolean(p.getProperty(names[j],""+active[j]));
+             for(int j=0;j<14;j++)active[j]=Boolean.parseBoolean(p.getProperty(names[j],""+active[j]));
              theme=Math.floorMod(Integer.parseInt(p.getProperty("theme","0")),6);
              tilt=Double.parseDouble(p.getProperty("tilt","1"));fov=Double.parseDouble(p.getProperty("fov","1"));bob=Boolean.parseBoolean(p.getProperty("bob","true"));gamma=Double.parseDouble(p.getProperty("gamma","0.5"));
+             swap1=p.getProperty("swap1","totem");swap2=p.getProperty("swap2","head");
             }catch(Exception e){}
            }
            static void toggle(int i){
-            var o=Minecraft.getInstance().options;active[i]=!active[i];
+            var o=Minecraft.getInstance().options;
+            active[i]=!active[i];
             if(i==4){if(active[i])gamma=o.gamma().get();else o.gamma().set(gamma);}
             if(i==5){if(active[i])tilt=o.damageTiltStrength().get();else o.damageTiltStrength().set(tilt);}
             if(i==6){if(active[i])bob=o.bobView().get();else o.bobView().set(bob);}
@@ -114,88 +119,147 @@ jobs:
             try{e.getClass().getMethod("setRemainingFireTicks",int.class).invoke(e,ticks);
             }catch(Exception ex1){try{e.getClass().getMethod("setFireTicks",int.class).invoke(e,ticks);}catch(Exception ex2){}}
            }
-           static void autoSwap(Minecraft mc){
-            if(mc.player==null)return;
-            try{
-             var inv=mc.player.getInventory();java.lang.reflect.Field f=null;
-             for(String s:new String[]{"selected","selectedSlot"}){try{f=inv.getClass().getDeclaredField(s);f.setAccessible(true);break;}catch(Exception e){}}
-             if(f==null)return;
-             int cur=f.getInt(inv);var st=inv.getItem(cur);
-             if(!st.isEmpty()){lastItem=st.getItem();lastSlot=cur;hadItem=true;return;}
-             if(hadItem&&cur==lastSlot&&lastItem!=null){
-              for(int i=0;i<9;i++){var s=inv.getItem(i);if(!s.isEmpty()&&s.getItem()==lastItem){f.setInt(inv,i);break;}}
-             }
-             hadItem=false;
-            }catch(Throwable e){}
-           }
            static void aimAssist(Minecraft mc){
             if(mc.player==null||mc.level==null)return;
-            net.minecraft.world.entity.Entity target=null;double closest=4.5,fovThreshold=40.0;
+            net.minecraft.world.entity.Entity target=null;
+            double closest=4.5,fovThreshold=40.0;
             for(net.minecraft.world.entity.Entity e:mc.level.entitiesForRendering()){
-             if(e==mc.player||!(e instanceof net.minecraft.world.entity.LivingEntity)||!e.isAlive()||e.isInvisible())continue;
-             double dx=e.getX()-mc.player.getX(),dz=e.getZ()-mc.player.getZ(),d=Math.sqrt(dx*dx+dz*dz);
+             if(e==mc.player||!(e instanceof net.minecraft.world.entity.LivingEntity))continue;
+             if(!e.isAlive()||e.isInvisible())continue;
+             double dx=e.getX()-mc.player.getX(),dy=(e.getY()+e.getEyeHeight())-(mc.player.getY()+mc.player.getEyeHeight()),dz=e.getZ()-mc.player.getZ();
+             double d=Math.sqrt(dx*dx+dz*dz);
              float ty=(float)(Math.toDegrees(Math.atan2(dz,dx))-90.0),dyaw=wrap(ty-mc.player.getYRot());
              if(Math.abs(dyaw)<fovThreshold&&d<closest){target=e;closest=d;}
             }
             if(target!=null){
              double dx=target.getX()-mc.player.getX(),dy=(target.getY()+target.getEyeHeight())-(mc.player.getY()+mc.player.getEyeHeight()),dz=target.getZ()-mc.player.getZ();
-             float ty=(float)(Math.toDegrees(Math.atan2(dz,dx))-90.0),tp=(float)-Math.toDegrees(Math.atan2(dy,Math.sqrt(dx*dx+dz*dz)));
-             mc.player.setYRot(mc.player.getYRot()+wrap(ty-mc.player.getYRot())*0.12f);mc.player.setXRot(mc.player.getXRot()+(tp-mc.player.getXRot())*0.12f);
+             double d=Math.sqrt(dx*dx+dz*dz);
+             float ty=(float)(Math.toDegrees(Math.atan2(dz,dx))-90.0),tp=(float)-Math.toDegrees(Math.atan2(dy,d));
+             float dyaw=wrap(ty-mc.player.getYRot()),dp=tp-mc.player.getXRot();
+             mc.player.setYRot(mc.player.getYRot()+dyaw*0.12f);mc.player.setXRot(mc.player.getXRot()+dp*0.12f);
             }
            }
-           static float wrap(float a){float v=a%360f;if(v>=180f)v-=360f;if(v<-180f)v+=360f;return v;}
+           static float wrap(float a){
+            float v=a%360f;
+            if(v>=180f)v-=360f;
+            if(v<-180f)v+=360f;
+            return v;
+           }
            static void tick(Minecraft mc){
             if(mc.player==null)return;
             if(active[5])mc.options.damageTiltStrength().set(0.0);
             if(active[6])mc.options.bobView().set(false);
             if(active[7])mc.options.fovEffectScale().set(0.0);
             var e=mc.player.getEffect(MobEffects.NIGHT_VISION);
-            if(active[4]){if(e==null)mc.player.addEffect(new MobEffectInstance(MobEffects.NIGHT_VISION,-1,0,false,false,false));}
-            else if(e!=null&&e.isInfiniteDuration()&&!e.isVisible())mc.player.removeEffect(MobEffects.NIGHT_VISION);
+            if(active[4]){
+             if(e==null)mc.player.addEffect(new MobEffectInstance(MobEffects.NIGHT_VISION,-1,0,false,false,false));
+            }else if(e!=null&&e.isInfiniteDuration()&&!e.isVisible())mc.player.removeEffect(MobEffects.NIGHT_VISION);
             if(active[8])aimAssist(mc);
             if(active[11])setFireTicks(mc.player,0);
-            if(active[13])autoSwap(mc);
             __SMOOTH__
+           }
+           static void swap(Minecraft mc){
+            if(mc.player==null||mc.gameMode==null)return;
+            String off=mc.player.getItemBySlot(EquipmentSlot.OFFHAND).getItem().toString().toLowerCase();
+            boolean is1=off.contains(swap1.toLowerCase());
+            String target=is1?swap2.toLowerCase():swap1.toLowerCase();
+            for(int i=0;i<36;i++){
+             var it=mc.player.getInventory().getItem(i);
+             if(it.isEmpty())continue;
+             String id=it.getItem().toString().toLowerCase(),n=it.getHoverName().getString().toLowerCase();
+             if(id.contains(target)||n.contains(target)){click(mc,i);return;}
+            }
+           }
+           static void click(Minecraft mc,int slot){
+            try{
+             int cs=slot<9?slot+36:slot;
+             int cid=mc.player.inventoryMenu.containerId;
+             for(var m:mc.gameMode.getClass().getMethods()){
+              var p=m.getParameterTypes();
+              if(p.length!=5||p[0]!=int.class||p[1]!=int.class||p[2]!=int.class||!p[3].isEnum())continue;
+              Object swapType=null,pickupType=null;
+              for(Object c:p[3].getEnumConstants()){
+               if(((Enum<?>)c).name().equals("SWAP"))swapType=c;
+               if(((Enum<?>)c).name().equals("PICKUP"))pickupType=c;
+              }
+              if(slot<9&&swapType!=null){
+               m.invoke(mc.gameMode,cid,45,slot,swapType,mc.player);return;
+              }else if(pickupType!=null){
+               m.invoke(mc.gameMode,cid,cs,0,pickupType,mc.player);
+               m.invoke(mc.gameMode,cid,45,0,pickupType,mc.player);
+               m.invoke(mc.gameMode,cid,cs,0,pickupType,mc.player);return;
+              }
+             }
+            }catch(Exception e){}
            }
            static void box(GuiGraphicsExtractor g,int x,int y,int w,int h,int c){
             int r=Math.max(0,Math.min(6,Math.min(w,h)/2));
             for(int i=0;i<r;i++){
-             int in=r-(int)Math.sqrt(r*r-(r-i)*(r-i));g.fill(x+in,y+i,x+w-in,y+i+1,c);g.fill(x+in,y+h-1-i,x+w-in,y+h-i,c);
+             int in=r-(int)Math.sqrt(r*r-(r-i)*(r-i));
+             g.fill(x+in,y+i,x+w-in,y+i+1,c);g.fill(x+in,y+h-1-i,x+w-in,y+h-i,c);
             }
             g.fill(x,y+r,x+w,y+h-r,c);
            }
            static void hud(GuiGraphicsExtractor g){
-            Minecraft mc=Minecraft.getInstance();if(mc.player==null)return;
-            String l="";if(active[0])l="ANORA";if(active[1])l+=(l.isEmpty()?"":"  |  ")+mc.getFps()+" FPS";if(active[3])l+=(l.isEmpty()?"":"  |  ")+LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm"));
+            Minecraft mc=Minecraft.getInstance();
+            if(mc.player==null)return;
+            String l="";
+            if(active[0])l="ANORA";
+            if(active[1])l+=(l.isEmpty()?"":"  |  ")+mc.getFps()+" FPS";
+            if(active[3])l+=(l.isEmpty()?"":"  |  ")+LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm"));
             int y=7;
-            if(!l.isEmpty()){box(g,7,y,mc.font.width(l)+16,21,0xC0101320);g.text(mc.font,l,15,y+7,0xFFF2F3FF);if(active[0])g.text(mc.font,"ANORA",15,y+7,colors[theme]);y+=25;}
-            if(active[2]){String t="XYZ  "+(int)mc.player.getX()+"  "+(int)mc.player.getY()+"  "+(int)mc.player.getZ();box(g,7,y,mc.font.width(t)+16,20,0xC0101320);g.text(mc.font,t,15,y+6,second[theme]);}
+            if(!l.isEmpty()){
+             box(g,7,y,mc.font.width(l)+16,21,0xC0101320);
+             g.text(mc.font,l,15,y+7,0xFFF2F3FF);if(active[0])g.text(mc.font,"ANORA",15,y+7,colors[theme]);
+             y+=25;
+            }
+            if(active[2]){
+             String t="XYZ  "+(int)mc.player.getX()+"  "+(int)mc.player.getY()+"  "+(int)mc.player.getZ();
+             box(g,7,y,mc.font.width(t)+16,20,0xC0101320);g.text(mc.font,t,15,y+6,second[theme]);
+            }
             if(active[9]){
-             int ax=mc.getWindow().getGuiScaledWidth()-110,ay=mc.getWindow().getGuiScaledHeight()-95;box(g,ax,ay,102,78,0xC0101320);g.text(mc.font,"ARMOR",ax+8,ay+6,colors[theme]);
+             int ax=mc.getWindow().getGuiScaledWidth()-110,ay=mc.getWindow().getGuiScaledHeight()-95;
+             box(g,ax,ay,102,78,0xC0101320);g.text(mc.font,"ARMOR",ax+8,ay+6,colors[theme]);
              String[] armor={"HELM","CHEST","LEGS","BOOTS"};
              for(int i=0;i<4;i++){
-              var item=mc.player.getItemBySlot(SLOTS[i]);int ty=ay+18+i*14;g.text(mc.font,armor[i],ax+8,ty,0xFFF2F3FF);
+              var item=mc.player.getItemBySlot(SLOTS[i]);
+              int ty=ay+18+i*14;g.text(mc.font,armor[i],ax+8,ty,0xFFF2F3FF);
               if(item.isEmpty())g.text(mc.font,"NONE",ax+50,ty,0x50FFA2A8);
-              else{int max=item.getMaxDamage(),curr=max-item.getDamageValue(),pct=max==0?100:(curr*100/max),col=pct>50?0xFF54E8AD:(pct>20?0xFFFF9860:0xFFFF4B4B);box(g,ax+46,ty+2,32,4,0x30FFFFFF);g.fill(ax+46,ty+2,ax+46+(32*pct/100),ty+6,col);g.text(mc.font,pct+"%",ax+82,ty-1,col);}
+              else{
+               int max=item.getMaxDamage(),curr=max-item.getDamageValue(),pct=max==0?100:(curr*100/max);
+               int col=pct>50?0xFF54E8AD:(pct>20?0xFFFF9860:0xFFFF4B4B);
+               box(g,ax+46,ty+2,32,4,0x30FFFFFF);g.fill(ax+46,ty+2,ax+46+(32*pct/100),ty+6,col);
+               g.text(mc.font,pct+"%",ax+82,ty-1,col);
+              }
              }
             }
             if(active[10]){
-             var fxList=mc.player.getActiveEffects();
-             if(!fxList.isEmpty()){
+             var effects=mc.player.getActiveEffects();
+             if(!effects.isEmpty()){
               int ax=mc.getWindow().getGuiScaledWidth()-110,py=10;
-              for(var fx:fxList){
-               box(g,ax,py,102,22,0xC0101320);String name="Potion";
-               try{name=Component.translatable(fx.getEffect().value().getDescriptionId()).getString();if(name.length()>8)name=name.substring(0,7)+"..";}catch(Exception ex){}
-               int ticks=fx.getDuration(),secs=ticks/20,mins=secs/60;secs%=60;String time=(ticks<0||ticks>100000)?"**:**":String.format("%02d:%02d",mins,secs);
-               int col=colors[theme];try{col=fx.getEffect().value().getColor()|0xFF000000;}catch(Exception ex){}
-               g.fill(ax+4,py+4,ax+6,py+18,col);g.text(mc.font,name+(fx.getAmplifier()>0?" "+(fx.getAmplifier()+1):""),ax+10,py+3,0xFFF2F3FF);g.text(mc.font,time,ax+10,py+11,0xFFA2A8C4);py+=25;
+              for(var fx:effects){
+               box(g,ax,py,102,22,0xC0101320);
+               String name="Potion";
+               try{
+                name=Component.translatable(fx.getEffect().value().getDescriptionId()).getString();
+                if(name.length()>8)name=name.substring(0,7)+"..";
+               }catch(Exception ex){}
+               int ticks=fx.getDuration(),secs=ticks/20,mins=secs/60;secs%=60;
+               String time=(ticks<0||ticks>100000)?"**:**":String.format("%02d:%02d",mins,secs);
+               int col=colors[theme];
+               try{col=fx.getEffect().value().getColor()|0xFF000000;}catch(Exception ex){}
+               g.fill(ax+4,py+4,ax+6,py+18,col);g.text(mc.font,name+(fx.getAmplifier()>0?" "+(fx.getAmplifier()+1):""),ax+10,py+3,0xFFF2F3FF);g.text(mc.font,time,ax+10,py+11,0xFFA2A8C4);
+               py+=25;
               }
              }
             }
            }
            public void onInitializeClient(){
-            load();menu=new KeyMapping("key.anora.menu",__KEY__,__CATEGORY__);KeyMappingHelper.__REGISTER__(menu);HudElementRegistry.__HUD__(__ID__,(g,d)->hud(g));
-            ClientTickEvents.END_CLIENT_TICK.register(mc->{tick(mc);while(menu.consumeClick()){if(mc.player!=null&&__FREE__){__OPEN__}}});
+            load();menu=new KeyMapping("key.anora.menu",__KEY__,__CATEGORY__);
+            swapKey=new KeyMapping("key.anora.swap",InputConstants.getKey("key.keyboard.f").getValue(),__CATEGORY__);
+            KeyMappingHelper.__REGISTER__(swapKey);
+            KeyMappingHelper.__REGISTER__(menu);HudElementRegistry.__HUD__(__ID__,(g,d)->hud(g));
+            ClientTickEvents.END_CLIENT_TICK.register(mc->{tick(mc);while(swapKey.consumeClick()){if(active[13])swap(mc);}while(menu.consumeClick()){if(mc.player!=null&&__FREE__){__OPEN__}}});
            }
            static final class M extends Screen {
             M(){super(Component.literal("Anora"));}
@@ -207,31 +271,103 @@ jobs:
             int ch(){return (ht()-44)/3;}
             int cx(int i){return x()+90+(i%2)*(cw()+6);}
             int cy(int i){return y()+32+(i/2)*(ch()+4);}
-            int count(){return tab==3?6:tabMap[tab].length;}
-            void hit(int bx,int by,int bw,int bh,Runnable r){addWidget(Button.builder(Component.literal("Anora"),b->r.run()).bounds(bx,by,bw,bh).build());}
+            int count(){
+             if(tab==3)return 6;
+             return tabMap[tab].length;
+            }
+            void hit(int bx,int by,int bw,int bh,Runnable r){
+             addWidget(Button.builder(Component.literal("Anora"),b->r.run()).bounds(bx,by,bw,bh).build());
+            }
             @Override protected void init(){
              for(int i=0;i<4;i++){final int k=i;hit(x()+8,y()+36+i*28,74,24,()->{tab=k;rebuildWidgets();});}
-             for(int i=0;i<count();i++){final int k=i;hit(cx(i),cy(i),cw(),ch(),()->{if(tab==3)theme=k;else toggle(tabMap[tab][k]);save();});}
+             for(int i=0;i<count();i++){
+              final int k=i;
+              if(tab==2&&k==1){
+               hit(cx(i),cy(i),cw()-24,ch(),()->{toggle(13);save();});
+               hit(cx(i)+cw()-24,cy(i),24,ch(),()->{Minecraft.getInstance().setScreen(new C(this));});
+              }else{
+               hit(cx(i),cy(i),cw(),ch(),()->{if(tab==3)theme=k;else toggle(tabMap[tab][k]);save();});
+              }
+             }
              hit(x()+w()-28,y()+6,22,20,()->onClose());
             }
             @Override public void extractRenderState(GuiGraphicsExtractor g,int mx,int my,float d){
              int ax=x(),ay=y(),c=colors[theme],soft=(c&0xFFFFFF)|0x50000000;
-             box(g,ax-1,ay-1,w()+2,ht()+2,0x60FFFFFF);box(g,ax,ay,w(),ht(),0xD0141824);box(g,ax+4,ay+4,82,ht()-8,0x20FFFFFF);g.text(font,"ANORA",ax+14,ay+14,c);
-             for(int i=0;i<4;i++){int ty=ay+36+i*28;if(tab==i)box(g,ax+8,ty,74,24,soft);g.text(font,tabs[i],ax+18,ty+8,tab==i?0xFFFFFFFF:0xFFA2A8C4);}
+             box(g,ax-1,ay-1,w()+2,ht()+2,0x60FFFFFF);box(g,ax,ay,w(),ht(),0xD0141824);
+             box(g,ax+4,ay+4,82,ht()-8,0x20FFFFFF);
+             g.text(font,"ANORA",ax+14,ay+14,c);
+             for(int i=0;i<4;i++){
+              int ty=ay+36+i*28;
+              if(tab==i)box(g,ax+8,ty,74,24,soft);
+              g.text(font,tabs[i],ax+18,ty+8,tab==i?0xFFFFFFFF:0xFFA2A8C4);
+             }
              g.text(font,tab==0?"Элементы HUD":(tab==1?"Визуал":(tab==2?"Боевые функции":"Цветовая тема")),ax+94,ay+12,0xFFF2F3FF);
              box(g,ax+w()-28,ay+6,22,20,0x30FFFFFF);g.text(font,"X",ax+w()-20,ay+12,0xFFFFFFFF);
              for(int i=0;i<count();i++){
-              int px=cx(i),py=cy(i),n=tab==3?i:tabMap[tab][i];boolean on=tab==3?theme==i:active[n];
+              int px=cx(i),py=cy(i),n=tab==3?i:tabMap[tab][i];
+              boolean on=tab==3?theme==i:active[n];
               if(on)box(g,px-1,py-1,cw()+2,ch()+2,c);
               box(g,px,py,cw(),ch(),on?0xF0262B40:0xF01D2130);
-              int ty=py+ch()/2-10;g.text(font,tab==3?themes[i]:names[n],px+8,ty,0xFFF2F3FF);g.text(font,tab==3?(on?"Выбрана":"Выбрать"):desc[n],px+8,ty+13,0xFFA2A8C4);
-              if(tab!=3){box(g,px+cw()-30,py+6,24,10,on?c:0xFF454C66);box(g,px+cw()-(on?16:28),py+7,8,8,0xFFFFFFFF);}
-              else box(g,px+cw()-24,py+7,16,10,colors[i]);
+              int ty=py+ch()/2-10;
+              g.text(font,tab==3?themes[i]:names[n],px+8,ty,0xFFF2F3FF);
+              g.text(font,tab==3?(on?"Выбрана":"Выбрать"):desc[n],px+8,ty+13,0xFFA2A8C4);
+              if(tab!=3){
+               box(g,px+cw()-30,py+6,24,10,on?c:0xFF454C66);box(g,px+cw()-(on?16:28),py+7,8,8,0xFFFFFFFF);
+               if(tab==2&&n==13){
+                box(g,px+cw()-48,py+4,14,14,0x30FFFFFF);g.text(font,"⚙",px+cw()-44,py+7,0xFFFFFFFF);
+               }
+              }else box(g,px+cw()-24,py+7,16,10,colors[i]);
              }
             }
-            @Override public boolean mouseClicked(MouseButtonEvent e,boolean d){if(super.mouseClicked(e,d))return true;if(e.x()<x()||e.x()>x()+w()||e.y()<y()||e.y()>y()+ht()){onClose();return true;}return false;}
+            @Override public boolean mouseClicked(MouseButtonEvent e,boolean d){
+             if(super.mouseClicked(e,d))return true;
+             if(e.x()<x()||e.x()>x()+w()||e.y()<y()||e.y()>y()+ht()){onClose();return true;}
+             return false;
+            }
             @Override public boolean isPauseScreen(){return false;}
             @Override public void onClose(){save();super.onClose();}
+           }
+           static final class C extends Screen {
+            final Screen parent;
+            C(Screen p){super(Component.literal("Anora"));this.parent=p;}
+            int w(){return 240;}
+            int ht(){return 130;}
+            int x(){return (width-w())/2;}
+            int y(){return (height-ht())/2;}
+            @Override protected void init(){
+             addWidget(Button.builder(Component.literal("Назад"),b->Minecraft.getInstance().setScreen(parent)).bounds(x()+10,y()+95,220,20).build());
+            }
+            @Override public void extractRenderState(GuiGraphicsExtractor g,int mx,int my,float d){
+             int ax=x(),ay=y(),c=colors[theme];
+             box(g,ax-1,ay-1,w()+2,ht()+2,0x60FFFFFF);box(g,ax,ay,w(),ht(),0xD0141824);
+             g.text(font,"Настройки TotemSwap",ax+12,ay+12,c);
+             box(g,ax+10,ay+32,220,22,activeField==1?c:0x30FFFFFF);
+             g.text(font,"1. Левая рука: "+swap1+(activeField==1?"_":""),ax+16,ay+39,0xFFFFFFFF);
+             box(g,ax+10,ay+58,220,22,activeField==2?c:0x30FFFFFF);
+             g.text(font,"2. Инвентарь: "+swap2+(activeField==2?"_":""),ax+16,ay+65,0xFFFFFFFF);
+             super.extractRenderState(g,mx,my,d);
+            }
+            @Override public boolean mouseClicked(MouseButtonEvent e,boolean d){
+             if(super.mouseClicked(e,d))return true;
+             int ax=x(),ay=y();
+             if(e.x()>=ax+10&&e.x()<=ax+230&&e.y()>=ay+32&&e.y()<=ay+54){activeField=1;return true;}
+             if(e.x()>=ax+10&&e.x()<=ax+230&&e.y()>=ay+58&&e.y()<=ay+80){activeField=2;return true;}
+             activeField=0;
+             return false;
+            }
+            @Override public boolean charTyped(char chr,int mod){
+             if(activeField==1){swap1+=chr;return true;}
+             if(activeField==2){swap2+=chr;return true;}
+             return super.charTyped(chr,mod);
+            }
+            @Override public boolean keyPressed(int key,int scan,int mod){
+             if(key==259){
+              if(activeField==1&&!swap1.isEmpty()){swap1=swap1.substring(0,swap1.length()-1);return true;}
+              if(activeField==2&&!swap2.isEmpty()){swap2=swap2.substring(0,swap2.length()-1);return true;}
+             }
+             return super.keyPressed(key,scan,mod);
+            }
+            @Override public void onClose(){save();Minecraft.getInstance().setScreen(parent);}
            }
           }
           JAVA
@@ -242,32 +378,41 @@ jobs:
           def j(n): return subprocess.run(["javap","-public","-classpath","deps/*",n],capture_output=True,text=True).stdout
           m,f="net.minecraft.client.","net.fabricmc.fabric.api.client."
           i={k:j(v) for k,v in {"h":f+"keymapping.v1.KeyMappingHelper","c":m+"KeyMapping$Category","r":f+"rendering.v1.hud.HudElementRegistry","id":"net.minecraft.resources.Identifier","in":"com.mojang.blaze3d.platform.InputConstants","mc":m+"Minecraft","g":m+"gui.Gui","o":m+"Options"}.items()}
-          v={"REGISTER":"registerKeyMapping" if "registerKeyMapping(" in i["h"] else "registerKeyBinding",
-             "CATEGORY":"KeyMapping.Category.MISC" if " MISC;" in i["c"] else "KeyMapping.Category.GAMEPLAY",
-             "HUD":"addLast" if "addLast(" in i["r"] else "addFirst",
-             "ID":'Identifier.fromNamespaceAndPath("anora","w")' if "fromNamespaceAndPath(" in i["id"] else 'Identifier.parse("anora:w")'}
+          v={}
+          v["REGISTER"]="registerKeyMapping" if "registerKeyMapping(" in i["h"] else "registerKeyBinding"
+          v["CATEGORY"]="KeyMapping.Category.MISC" if " MISC;" in i["c"] else "KeyMapping.Category.GAMEPLAY"
+          v["HUD"]="addLast" if "addLast(" in i["r"] else "addFirst"
+          v["ID"]='Identifier.fromNamespaceAndPath("anora","w")' if "fromNamespaceAndPath(" in i["id"] else 'Identifier.parse("anora:w")'
           for k in ["KEY_RSHIFT","KEY_RIGHT_SHIFT","KEY_RIGHTSHIFT"]:
            if k in i["in"]: v["KEY"]="InputConstants."+k; break
           if "KEY" not in v: v["KEY"]='InputConstants.getKey("key.keyboard.right.shift").getValue()'
           s="net.minecraft.client.gui.screens.Screen"
-          v["OPEN"]="mc.setScreen(new M());" if "setScreen("+s+")" in i["mc"] else ("mc.gui.setScreen(new M());" if "setScreen("+s+")" in i["g"] else "mc.setScreenAndShow(new M());")
+          if "setScreen("+s+")" in i["mc"]: v["OPEN"]="mc.setScreen(new M());"
+          elif "setScreen("+s+")" in i["g"]: v["OPEN"]="mc.gui.setScreen(new M());"
+          else: v["OPEN"]="mc.setScreenAndShow(new M());"
           v["FREE"]="mc.getScreen()==null" if "getScreen();" in i["mc"] else "mc.mouseHandler.isMouseGrabbed()"
-          opt=i["o"]
-          if "boolean smoothCamera;" in opt: v["SMOOTH"]="if(mc.options.smoothCamera!=active[12])mc.options.smoothCamera=active[12];"
-          elif "smoothCamera();" in opt: v["SMOOTH"]="if(mc.options.smoothCamera().get()!=active[12])mc.options.smoothCamera().set(active[12]);"
-          elif "smoothCamera;" in opt: v["SMOOTH"]="if(mc.options.smoothCamera.get()!=active[12])mc.options.smoothCamera.set(active[12]);"
-          else: v["SMOOTH"]=""
+          opt = i["o"]
+          if "boolean smoothCamera;" in opt:
+           v["SMOOTH"]="if(mc.options.smoothCamera!=active[12])mc.options.smoothCamera=active[12];"
+          elif "smoothCamera();" in opt:
+           v["SMOOTH"]="if(mc.options.smoothCamera().get()!=active[12])mc.options.smoothCamera().set(active[12]);"
+          elif "smoothCamera;" in opt:
+           v["SMOOTH"]="if(mc.options.smoothCamera.get()!=active[12])mc.options.smoothCamera.set(active[12]);"
+          else:
+           v["SMOOTH"]=""
           src=open("src/dev/anora/AnoraClient.java").read()
           for k,val in v.items(): src=src.replace("__"+k+"__",val)
           open("src/dev/anora/AnoraClient.java","w").write(src)
           PY
-      - name: Meta and Compile
+      - name: Meta
         run: |
           cat > classes/fabric.mod.json <<'JSON'
           {"schemaVersion":1,"id":"anora","version":"0.6.7","name":"Anora","environment":"client","entrypoints":{"client":["dev.anora.AnoraClient"]},"depends":{"fabricloader":">=0.20.1","minecraft":"26.3","java":">=25","fabric-api":">=0.166.2"}}
           JSON
-          echo '{"key.anora.menu":"Anora"}' > classes/assets/anora/lang/en_us.json
-          echo '{"key.anora.menu":"Anora"}' > classes/assets/anora/lang/ru_ru.json
+          echo '{"key.anora.menu":"Anora","key.anora.swap":"Anora TotemSwap"}' > classes/assets/anora/lang/en_us.json
+          echo '{"key.anora.menu":"Anora","key.anora.swap":"Anora TotemSwap"}' > classes/assets/anora/lang/ru_ru.json
+      - name: Compile
+        run: |
           javac --release 25 -cp "deps/*" -d classes src/dev/anora/AnoraClient.java
           jar --create --file output/AnoraClient-0.6.7.jar -C classes .
       - name: Upload
