@@ -288,4 +288,5 @@ assert 'static final class C extends Screen' in s, "class C not found"
 s=s[:s.index('static final class C extends Screen')]+skins_java
 open(path,'w').write(s)
 meta="classes/fabric.mod.json"
-open(meta,'w').write(open(meta).read().replace('"0.6.7"','"0.6.9"'))
+t=open(meta).read().replace('"0.6.7"','"0.6.9"')
+open(meta,'w').write(t)
