@@ -342,3 +342,4 @@ meta="classes/fabric.mod.json"
 t=open(meta).read().replace('"0.6.7"','"0.7.0"')
 open(meta,'w').write(t)
 exec(open("swords.py").read())
+exec(open("totemswap.py").read())
