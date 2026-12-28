@@ -2,64 +2,60 @@ import re
 s=open(path).read()
 lines=s.split("\n")
 
-# 1. переменные (если ещё не добавлены)
+# 1. переменные
 if "aimRadius" not in s:
     r3('static double tilt=1,fov=1,gamma=0.5;','static double tilt=1,fov=1,gamma=0.5;\n static double aimRadius=4.5,aimFov=40.0;\n static float aimSpeed=0.12f;')
-if "p.setProperty(\"aimRadius\"" not in s:
+if 'p.setProperty("aimRadius"' not in s:
     r3('p.setProperty("swapkey",swapKeyName);','p.setProperty("swapkey",swapKeyName);p.setProperty("aimRadius",""+aimRadius);p.setProperty("aimFov",""+aimFov);p.setProperty("aimSpeed",""+aimSpeed);')
-if "p.getProperty(\"aimRadius\")" not in s:
+if 'p.getProperty("aimRadius")' not in s:
     r3('swapKeyName=p.getProperty("swapkey","F");swapKeyCode=keyOf(swapKeyName);','swapKeyName=p.getProperty("swapkey","F");swapKeyCode=keyOf(swapKeyName);try{aimRadius=Double.parseDouble(p.getProperty("aimRadius","4.5"));aimFov=Double.parseDouble(p.getProperty("aimFov","40"));aimSpeed=Float.parseFloat(p.getProperty("aimSpeed","0.12"));}catch(Exception e){}')
 if "closest=aimRadius" not in s:
     s=s.replace('closest=4.5,fovThreshold=40.0','closest=aimRadius,fovThreshold=aimFov')
 if "dyaw*aimSpeed" not in s:
     s=s.replace('dyaw*0.12f);mc.player.setXRot(mc.player.getXRot()+dp*0.12f);','dyaw*aimSpeed);mc.player.setXRot(mc.player.getXRot()+dp*aimSpeed);')
+lines=s.split("\n")
 
-# 2. строка цикла — переписываем целиком (без else)
-hit=[i for i,l in enumerate(lines) if "for(int i=0;i<count();i++)" in l]
-assert len(hit)==1, "loop not found %s"%hit
+# 2. цикл кнопок — уникальный маркер (final int k=i)
+hit=[i for i,l in enumerate(lines) if "final int k=i" in l and "count()" in l]
+print("hit lines:",hit)
+assert len(hit)==1,"hit not found %s"%hit
 new='for(int i=0;i<count();i++){final int k=i;hit(cx(i),cy(i),cw(),ch(),()->{if(tab==3)theme=k;else if(tabMap[tab][k]==15)show(new S(this));else toggle(tabMap[tab][k]);save();});if(tabMap[tab][k]==13)hit(cx(i)+cw()-16,cy(i)+ch()-12,14,10,()->Minecraft.getInstance().gui.setScreen(new C(this)));if(tabMap[tab][k]==8)hit(cx(i)+6,cy(i)+ch()-13,cw()-12,11,()->Minecraft.getInstance().gui.setScreen(new A(this)));}'
-print("OLD-LOOP:",lines[hit[0]][:180])
+print("OLD-LOOP:",lines[hit[0]][:200])
 lines[hit[0]]=new
-print("NEW-LOOP:",new[:180])
+print("NEW-LOOP:",new[:200])
 s="\n".join(lines)
 
-# 3. draw-секция: заменяем строки с gear/8 на чистую Java
-sl=s.split("\n")
-dlines=[i for i,l in enumerate(sl) if "if(n==13)" in l or "if(n==8)" in l]
-print("draw lines:",len(dlines))
-for i in dlines:
-    print("BEFORE-DRAW:",sl[i][:180])
-    sl[i]='if(n==13){int gx=px+cw()-14,gy=py+ch()-12;box(g,gx,gy,10,10,0x40FFFFFF);g.fill(gx+4,gy,gx+6,gy+2,c);g.fill(gx+4,gy+8,gx+6,gy+10,c);g.fill(gx,gy+4,gx+2,gy+6,c);g.fill(gx+8,gy+4,gx+10,gy+6,c);g.fill(gx+3,gy+3,gx+7,gy+7,c);}if(n==8){box(g,px+6,py+ch()-12,cw()-12,10,0x40FFFFFF);g.text(font,"Клик",px+(cw()-font.width("Клик"))/2,py+ch()-10,c);}'
-print("AFTER-DRAW:",sl[dlines[0]][:180] if dlines else "NONE")
-s="\n".join(sl)
+# 3. строки рисования — ищем только те, что сверху имеют 8/13 внутри
+for i,l in enumerate(s.split("\n")):
+    if "n==8" in l or "n==13" in l: print("DRAW-LINE",i,l[:200])
+s,n=re.subn(r'if\(n==8\)\s*\{[^{}]*\}','if(n==8){box(g,px+6,py+ch()-12,cw()-12,10,0x40FFFFFF);g.text(font,"Клик",px+(cw()-font.width("Клик"))/2,py+ch()-10,c);}',s,count=1)
+print("draw8 replaced:",n)
 
-# 4. desc прячем у карточки 8
+# 4. прячем desc у карточки 8
 old="g.text(font,dsc,px+8,py+18,0xFF8C98AD);"
-if old in s: s=s.replace(old,"if(n!=8)g.text(font,dsc,px+8,py+18,0xFF8C98AD);")
-print("desc hide count:",s.count("if(n!=8)"))
+print("desc occurrences:",s.count(old))
+if old in s:
+    s=s.replace(old,"if(n!=8)g.text(font,dsc,px+8,py+18,0xFF8C98AD);")
 
-# 5. чистим старые классы-экраны A и D (оставляем C и S)
+# 5. удаляем старые классы A и D
 def cut_class(ss,nm):
     marker=re.compile(r'(?:static )?(?:final )?class '+nm+r' extends Screen')
     m=marker.search(ss)
     while m:
-        start=m.start(); bi=ss.index('{',m.end())
-        d=0
+        start=m.start(); bi=ss.index('{',m.end()); d=0
         for j in range(bi,len(ss)):
             if ss[j]=='{': d+=1
-            elif ss[j]=='}':
-                d-=1
-                if d==0:
-                    ss=ss[:start]+ss[j+1:]
-                    break
+            elif ss[j]=='}': d-=1;  d2=d if d>0 else None;  d=d;  _=0
+            if d==0:
+                ss=ss[:start]+ss[j+1:]; break
         else: raise SystemExit("brace fail class "+nm)
         m=marker.search(ss)
     return ss
 s=cut_class(s,'A')
 s=cut_class(s,'D')
-print("removed old classes OK")
+print("removed old A/D OK")
 
-# 6. новая экран-полка AimAssist
+# 6. вставляем новый экран A
 aim_scr='''static final class A extends Screen{
  final Screen parent;
  A(Screen p){super(Component.literal("Aim Assist"));parent=p;}
