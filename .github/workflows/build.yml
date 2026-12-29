@@ -260,73 +260,164 @@ jobs:
             KeyMappingHelper.__REGISTER__(swapKey);
             KeyMappingHelper.__REGISTER__(menu);HudElementRegistry.__HUD__(__ID__,(g,d)->hud(g));
             ClientTickEvents.END_CLIENT_TICK.register(mc->{tick(mc);while(swapKey.consumeClick()){if(active[13])swap(mc);}while(menu.consumeClick()){if(mc.player!=null&&__FREE__){__OPEN__}}});
-           }
-           static final class M extends Screen {
-            M(){super(Component.literal("Anora"));}
-            int w(){return Math.min(360,width-16);}
-            int ht(){return Math.min(190,height-16);}
-            int x(){return (width-w())/2;}
-            int y(){return (height-ht())/2;}
-            int cw(){return (w()-104)/2;}
-            int ch(){return (ht()-44)/3;}
-            int cx(int i){return x()+90+(i%2)*(cw()+6);}
-            int cy(int i){return y()+32+(i/2)*(ch()+4);}
-            int count(){
-             if(tab==3)return 6;
-             return tabMap[tab].length;
-            }
-            void hit(int bx,int by,int bw,int bh,Runnable r){
-             addWidget(Button.builder(Component.literal("Anora"),b->r.run()).bounds(bx,by,bw,bh).build());
-            }
-            @Override protected void init(){
-             for(int i=0;i<4;i++){final int k=i;hit(x()+8,y()+36+i*28,74,24,()->{tab=k;rebuildWidgets();});}
-             for(int i=0;i<count();i++){
-              final int k=i;
-              if(tab==2&&k==1){
-               hit(cx(i),cy(i),cw()-24,ch(),()->{toggle(13);save();});
-               hit(cx(i)+cw()-24,cy(i),24,ch(),()->{Minecraft.getInstance().setScreen(new C(this));});
-              }else{
-               hit(cx(i),cy(i),cw(),ch(),()->{if(tab==3)theme=k;else toggle(tabMap[tab][k]);save();});
-              }
-             }
-             hit(x()+w()-28,y()+6,22,20,()->onClose());
-            }
-            @Override public void extractRenderState(GuiGraphicsExtractor g,int mx,int my,float d){
-             int ax=x(),ay=y(),c=colors[theme],soft=(c&0xFFFFFF)|0x50000000;
-             box(g,ax-1,ay-1,w()+2,ht()+2,0x60FFFFFF);box(g,ax,ay,w(),ht(),0xD0141824);
-             box(g,ax+4,ay+4,82,ht()-8,0x20FFFFFF);
-             g.text(font,"ANORA",ax+14,ay+14,c);
-             for(int i=0;i<4;i++){
-              int ty=ay+36+i*28;
-              if(tab==i)box(g,ax+8,ty,74,24,soft);
-              g.text(font,tabs[i],ax+18,ty+8,tab==i?0xFFFFFFFF:0xFFA2A8C4);
-             }
-             g.text(font,tab==0?"Элементы HUD":(tab==1?"Визуал":(tab==2?"Боевые функции":"Цветовая тема")),ax+94,ay+12,0xFFF2F3FF);
-             box(g,ax+w()-28,ay+6,22,20,0x30FFFFFF);g.text(font,"X",ax+w()-20,ay+12,0xFFFFFFFF);
-             for(int i=0;i<count();i++){
-              int px=cx(i),py=cy(i),n=tab==3?i:tabMap[tab][i];
-              boolean on=tab==3?theme==i:active[n];
-              if(on)box(g,px-1,py-1,cw()+2,ch()+2,c);
-              box(g,px,py,cw(),ch(),on?0xF0262B40:0xF01D2130);
-              int ty=py+ch()/2-10;
-              g.text(font,tab==3?themes[i]:names[n],px+8,ty,0xFFF2F3FF);
-              g.text(font,tab==3?(on?"Выбрана":"Выбрать"):desc[n],px+8,ty+13,0xFFA2A8C4);
-              if(tab!=3){
-               box(g,px+cw()-30,py+6,24,10,on?c:0xFF454C66);box(g,px+cw()-(on?16:28),py+7,8,8,0xFFFFFFFF);
-               if(tab==2&&n==13){
-                box(g,px+cw()-48,py+4,14,14,0x30FFFFFF);g.text(font,"⚙",px+cw()-44,py+7,0xFFFFFFFF);
-               }
-              }else box(g,px+cw()-24,py+7,16,10,colors[i]);
-             }
-            }
-            @Override public boolean mouseClicked(MouseButtonEvent e,boolean d){
-             if(super.mouseClicked(e,d))return true;
-             if(e.x()<x()||e.x()>x()+w()||e.y()<y()||e.y()>y()+ht()){onClose();return true;}
-             return false;
-            }
-            @Override public boolean isPauseScreen(){return false;}
-            @Override public void onClose(){save();super.onClose();}
-           }
+           
+static final class C extends Screen {
+ M(){super(Component.literal("Anora 0.7.1"));}
+
+ int w(){return Math.min(500,width-20);}
+ int ht(){return Math.min(300,height-20);}
+ int x(){return (width-w())/2;}
+ int y(){return (height-ht())/2;}
+ int side(){return 100;}
+ int contentX(){return x()+side()+12;}
+ int contentW(){return w()-side()-22;}
+ int cw(){return (contentW()-10)/2;}
+ int ch(){return 48;}
+ int cx(int i){return contentX()+(i%2)*(cw()+10);}
+ int cy(int i){return y()+76+(i/2)*56;}
+
+ int count(){
+  if(tab==3)return 6;
+  return tabMap[tab].length;
+ }
+
+ void hit(int bx,int by,int bw,int bh,Runnable r){
+  addWidget(Button.builder(Component.literal("Anora"),b->r.run())
+   .bounds(bx,by,bw,bh).build());
+ }
+
+ @Override protected void init(){
+  for(int i=0;i<4;i++){
+   final int k=i;
+   hit(x()+8,y()+54+i*36,84,30,()->{
+    tab=k;
+    rebuildWidgets();
+   });
+  }
+
+  for(int i=0;i<count();i++){
+   final int k=i;
+   if(tab==2&&k==1){
+    hit(cx(i),cy(i),cw()-25,ch(),()->{
+     toggle(13);
+     save();
+    });
+    hit(cx(i)+cw()-24,cy(i),24,ch(),()->{
+     Minecraft.getInstance().setScreen(new C(this));
+    });
+   }else{
+    hit(cx(i),cy(i),cw(),ch(),()->{
+     if(tab==3)theme=k;
+     else toggle(tabMap[tab][k]);
+     save();
+    });
+   }
+  }
+
+  hit(x()+w()-30,y()+8,24,22,()->onClose());
+ }
+
+ @Override public void extractRenderState(
+  GuiGraphicsExtractor g,int mx,int my,float d
+ ){
+  int ax=x(),ay=y(),c=colors[theme];
+  int soft=(c&0xFFFFFF)|0x50000000;
+
+  // Основная панель
+  box(g,ax-1,ay-1,w()+2,ht()+2,0x70FFFFFF);
+  box(g,ax,ay,w(),ht(),0xF0101422);
+
+  // Боковая панель
+  box(g,ax+5,ay+5,side(),ht()-10,0x302C3550);
+  g.text(font,"ANORA",ax+15,ay+16,c);
+  g.text(font,"CLIENT 0.7.1",ax+15,ay+31,0xFF8993B0);
+
+  // Навигация
+  for(int i=0;i<4;i++){
+   int ty=ay+54+i*36;
+   if(tab==i)box(g,ax+8,ty,84,30,soft);
+   g.text(font,tabs[i],ax+17,ty+11,
+    tab==i?0xFFFFFFFF:0xFFA2A8C4);
+  }
+
+  // Заголовок
+  g.text(font,
+   tab==0?"Элементы HUD":
+   tab==1?"Визуал":
+   tab==2?"Боевые функции":"Цветовая тема",
+   contentX(),ay+17,0xFFF2F3FF);
+
+  g.text(font,"Настрой свой интерфейс",
+   contentX(),ay+33,0xFF8993B0);
+
+  // Кнопка закрытия
+  box(g,ax+w()-30,ay+8,24,22,0x30FFFFFF);
+  g.text(font,"X",ax+w()-22,ay+15,0xFFFFFFFF);
+
+  // Карточки
+  for(int i=0;i<count();i++){
+   int px=cx(i),py=cy(i);
+   int n=tab==3?i:tabMap[tab][i];
+   boolean on=tab==3?theme==i:active[n];
+
+   box(g,px,py,cw(),ch(),
+    on?0xF0262B40:0xF01B2030);
+
+   if(on){
+    box(g,px,py,3,ch(),c);
+   }
+
+   String title=tab==3?themes[i]:names[n];
+   String subtitle=tab==3?
+    (on?"Выбрана":"Выбрать"):desc[n];
+
+   g.text(font,title,px+9,py+9,0xFFF2F3FF);
+   g.text(font,subtitle,px+9,py+25,0xFFA2A8C4);
+
+   if(tab==3){
+    box(g,px+cw()-25,py+15,15,15,colors[i]);
+   }else{
+    box(g,px+cw()-28,py+10,20,10,
+     on?c:0xFF454C66);
+    box(g,px+cw()-(on?17:27),py+11,8,8,
+     0xFFFFFFFF);
+
+    if(tab==2&&n==13){
+     box(g,px+cw()-46,py+31,16,13,
+      0x30FFFFFF);
+     g.text(font,"⚙",px+cw()-43,py+33,
+      0xFFFFFFFF);
+    }
+   }
+  }
+
+  // Нижняя подпись
+  g.text(font,"ANORA  •  0.7.1",
+   contentX(),ay+ht()-15,0xFF737F9D);
+ }
+
+ @Override public boolean mouseClicked(
+  MouseButtonEvent e,boolean d
+ ){
+  if(super.mouseClicked(e,d))return true;
+  if(e.x()<x()||e.x()>x()+w()||
+     e.y()<y()||e.y()>y()+ht()){
+   onClose();
+   return true;
+  }
+  return false;
+ }
+
+ @Override public boolean isPauseScreen(){
+  return false;
+ }
+
+ @Override public void onClose(){
+  save();
+  super.onClose();
+ }
+}
+
            static final class C extends Screen {
             final Screen parent;
             C(Screen p){super(Component.literal("Anora"));this.parent=p;}
