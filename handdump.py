@@ -1,15 +1,23 @@
-import glob,zipfile,subprocess
-print("=====HAND_START=====")
-mixin=False
+import glob,zipfile,subprocess,urllib.request
+print("=====HAND2_START=====")
 for jar in glob.glob("deps/**/*.jar",recursive=True):
-    for n in zipfile.ZipFile(jar).namelist():
-        if n=="org/spongepowered/asm/mixin/Mixin.class":
-            mixin=True
-            print("MIXIN_JAR",jar)
-        if n.startswith("net/minecraft/client/") and n.endswith(".class") and "$" not in n and ("ItemInHand" in n or "HandRenderer" in n):
+    z=zipfile.ZipFile(jar)
+    for n in z.namelist():
+        if not n.startswith("net/minecraft/client/renderer/") or not n.endswith(".class") or "$" in n or "/layers/" in n:
+            continue
+        data=z.read(n)
+        if b"InteractionHand" in data and b"PoseStack" in data:
             name=n[:-6].replace("/",".")
             print("CLASS",name)
-            print(subprocess.run(["javap","-p","-classpath",jar,name],capture_output=True,text=True).stdout)
-if not mixin:
-    print("MIXIN_NONE")
-print("=====HAND_END=====")
+            out=subprocess.run(["javap","-p","-classpath",jar,name],capture_output=True,text=True).stdout
+            for line in out.splitlines():
+                if "(" in line and ("PoseStack" in line or "InteractionHand" in line or "HumanoidArm" in line):
+                    print(line)
+try:
+    url="https://maven.fabricmc.net/net/fabricmc/sponge-mixin/maven-metadata.xml"
+    text=urllib.request.urlopen(url,timeout=20).read().decode()
+    for line in text.splitlines()[-12:]:
+        print("MIXIN_META",line.strip())
+except Exception as e:
+    print("MIXIN_ERR",e)
+print("=====HAND2_END=====")
